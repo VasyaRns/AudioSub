@@ -1,0 +1,216 @@
+import asyncio
+import json
+import sqlite3
+from datetime import datetime
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from websockets.asyncio.client import connect
+
+from service import server
+from service.api import create_app
+from service.index import Journal
+from service.settings import SettingsStore, apply_glossary, defaults
+from service.vad import SAMPLE_RATE
+
+
+def loudness_vad(hop: np.ndarray) -> float:
+    return 0.9 if np.abs(hop).max() > 0.05 else 0.0
+
+
+def pcm(seconds: float, loud: bool) -> bytes:
+    count = int(seconds * SAMPLE_RATE)
+    return np.full(count, 8000 if loud else 0, dtype="<i2").tobytes()
+
+
+def frames(data: bytes) -> list[bytes]:
+    return [data[offset : offset + 960] for offset in range(0, len(data), 960)]
+
+
+def test_missing_file_is_defaults_and_stays_missing(tmp_path):
+    path = tmp_path / "settings.json"
+    store = SettingsStore(path)
+    assert store.load() == defaults()
+    assert not path.exists()
+
+
+def test_put_roundtrip_and_invalid_field(tmp_path):
+    folder, database = tmp_path / "sub", tmp_path / "index.db"
+    store = SettingsStore(tmp_path / "settings.json")
+    journal = Journal(folder, database, None)
+    journal.bind(store)
+    client = TestClient(create_app(journal, None, settings=store))
+    with client:
+        assert client.get("/settings").json()["format"] == "md"
+        assert not store.path.exists()
+        saved = client.put("/settings", json={"glossary": [{"from": "ну", "to": ""}, {"from": "иван", "to": "Иван"}]})
+        assert saved.status_code == 200
+        body = saved.json()
+        assert body["glossary"] == [{"from": "ну", "to": ""}, {"from": "иван", "to": "Иван"}]
+        assert body["pause_on_silence"] is True
+        assert client.get("/settings").json()["glossary"] == body["glossary"]
+        again = SettingsStore(store.path).load()
+        assert again["glossary"] == body["glossary"]
+        rejected = client.put("/settings", json={"format": "docx"})
+        assert rejected.status_code == 400
+        assert rejected.json()["error"]["code"] == "invalid_settings"
+        assert SettingsStore(store.path).load()["format"] == "md"
+
+
+def test_glossary_replaces_filler_and_names_without_touching_longer_words():
+    rules = [{"from": "ну", "to": ""}, {"from": "иван", "to": "Иван"}, {"from": "ну да", "to": "да"}]
+    assert apply_glossary("Ну, Иван сказал нужен", rules) == "Иван сказал нужен"
+    assert apply_glossary("ну да Иван", rules) == "да Иван"
+
+
+def test_recorded_phrase_keeps_glossary(tmp_path):
+    text = apply_glossary(
+        "ну Маша сказала",
+        [{"from": "ну", "to": ""}, {"from": "маша", "to": "Маша"}],
+    )
+    assert text == "Маша сказала"
+    folder, database = tmp_path / "sub", tmp_path / "index.db"
+    journal = Journal(folder, database, None)
+    session_id = journal.begin_session(datetime(2026, 12, 10, 10, 52))
+    journal.append_phrase(session_id, 1.2, 2.4, text, 15)
+    written = (folder / f"{session_id}.md").read_text(encoding="utf-8")
+    assert "Маша сказала" in written
+    assert "ну" not in written.lower()
+    detail = journal.session(session_id)
+    assert detail["phrases"][0]["text"] == "Маша сказала"
+    connection = sqlite3.connect(database)
+    assert connection.execute("SELECT text FROM phrases").fetchone()[0] == "Маша сказала"
+    connection.close()
+
+
+def test_silence_does_not_create_a_session_until_the_first_phrase(tmp_path):
+    folder, database = tmp_path / "sub", tmp_path / "index.db"
+    journal = Journal(folder, database, None)
+    session_id = journal.begin_session(datetime(2026, 12, 10, 10, 52), defer=True)
+    journal.end_session(session_id)
+    assert not folder.exists() or list(folder.iterdir()) == []
+    assert journal.sessions() == []
+
+    session_id = journal.begin_session(datetime(2026, 12, 10, 11, 0), defer=True, file_format="txt")
+    journal.append_phrase(session_id, 1, 2, "текст", 10)
+    journal.end_session(session_id)
+    text = (folder / f"{session_id}.txt").read_text(encoding="utf-8")
+    assert text.startswith("2026-12-10 11:00\n")
+    assert "[11:00:01] текст\n" in text
+    assert journal.session(session_id)["session"]["name"] == "2026-12-10 11:00"
+
+
+def test_srt_keeps_milliseconds_after_rebuild(tmp_path):
+    folder, database = tmp_path / "sub", tmp_path / "index.db"
+    journal = Journal(folder, database, None)
+    session_id = journal.begin_session(datetime(2026, 12, 10, 10, 52), file_format="srt")
+    journal.append_phrase(session_id, 1.25, 3.5, "фраза", 20)
+    journal.end_session(session_id)
+    cue = (folder / f"{session_id}.srt").read_text(encoding="utf-8")
+    assert "00:00:01,250 --> 00:00:03,500" in cue
+    assert "фраза" in cue
+    for extra in (database, database.with_name(database.name + "-wal"), database.with_name(database.name + "-shm")):
+        extra.unlink(missing_ok=True)
+    restored = Journal(folder, database, None)
+    restored.open()
+    phrase = restored.session(session_id)["phrases"][0]
+    assert phrase["start_ms"] == 1250
+    assert phrase["end_ms"] == 3500
+    assert phrase["text"] == "фраза"
+
+
+def test_retention_deletes_old_sessions(tmp_path):
+    folder, database = tmp_path / "sub", tmp_path / "index.db"
+    folder.mkdir()
+    (folder / "2020-01-01_00-00.md").write_text("# Старое\n[00:00:01] давно\n", encoding="utf-8")
+    kept = datetime.now().replace(second=0, microsecond=0)
+    name = kept.strftime("%Y-%m-%d_%H-%M.md")
+    (folder / name).write_text(f"# Сегодня\n[{kept.strftime('%H:%M:%S')}] сейчас\n", encoding="utf-8")
+    store = SettingsStore(tmp_path / "settings.json")
+    store.update({"retention_days": 30})
+    journal = Journal(folder, database, None)
+    journal.bind(store)
+    journal.open()
+    names = sorted(path.name for path in folder.iterdir())
+    assert names == [name]
+    assert [item["id"] for item in journal.sessions()] == [kept.strftime("%Y-%m-%d_%H-%M")]
+
+
+def test_server_writes_glossary_into_the_file_and_socket(tmp_path):
+    store = SettingsStore(tmp_path / "settings.json")
+    store.update(
+        {
+            "glossary": [{"from": "ну", "to": ""}, {"from": "иван", "to": "Иван"}],
+            "pause_on_silence": True,
+            "format": "md",
+        }
+    )
+    folder, database = tmp_path / "sub", tmp_path / "index.db"
+    journal = Journal(folder, database, None)
+    journal.bind(store)
+
+    async def scenario() -> str:
+        ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(
+            server.run(
+                0,
+                lambda _samples: "ну Иван нужен",
+                lambda: loudness_vad,
+                on_ready=ready.set_result,
+                journal=journal,
+                settings=store,
+            )
+        )
+        port = await ready
+        async with connect(f"ws://127.0.0.1:{port}") as client:
+            speech = pcm(0.5, False) + pcm(1.0, True) + pcm(0.6, False)
+            for frame in frames(speech):
+                await client.send(frame)
+            async with asyncio.timeout(5):
+                message = json.loads(await client.recv())
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return message["text"]
+
+    assert asyncio.run(scenario()) == "Иван нужен"
+    files = list(folder.glob("*.md"))
+    assert len(files) == 1
+    written = files[0].read_text(encoding="utf-8")
+    assert "Иван нужен" in written
+    assert "ну " not in written.lower()
+    assert journal.sessions()[0]["phrases"] >= 1
+    phrase = journal.session(journal.sessions()[0]["id"])["phrases"][0]["text"]
+    assert phrase == "Иван нужен"
+
+
+def test_silence_over_the_socket_leaves_no_file(tmp_path):
+    store = SettingsStore(tmp_path / "settings.json")
+    store.update({"pause_on_silence": True})
+    folder, database = tmp_path / "sub", tmp_path / "index.db"
+    journal = Journal(folder, database, None)
+
+    async def scenario() -> None:
+        ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(
+            server.run(
+                0,
+                lambda _samples: "не должно",
+                lambda: loudness_vad,
+                on_ready=ready.set_result,
+                journal=journal,
+                settings=store,
+            )
+        )
+        port = await ready
+        async with connect(f"ws://127.0.0.1:{port}") as client:
+            for frame in frames(pcm(0.5, False)):
+                await client.send(frame)
+            await client.send("end")
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert not folder.exists() or list(folder.glob("*")) == []

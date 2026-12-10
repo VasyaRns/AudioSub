@@ -1,0 +1,205 @@
+"""Один JSON настроек. Приложение читает его через GET/PUT /settings."""
+
+import json
+import os
+import re
+from pathlib import Path
+
+from service.errors import ServiceError
+
+# ⌘⌥S: kVK_ANSI_S и cmdKey | optionKey. Те же числа регистрирует приложение.
+DEFAULT_HOTKEY = {"key_code": 1, "modifiers": 2304}
+_FORMATS = ("md", "txt", "srt")
+_SOURCES = ("system", "applications")
+_RETENTION = (7, 30, 90)
+
+
+def settings_path() -> Path:
+    override = os.environ.get("AUDIOSUB_SETTINGS")
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / "Library" / "Application Support" / "Subtitles" / "settings.json"
+
+
+def defaults() -> dict:
+    return {
+        "audio_source": "system",
+        "application_ids": [],
+        "prevent_sleep": True,
+        "pause_on_silence": True,
+        "hotkey": dict(DEFAULT_HOTKEY),
+        "vad_threshold": 0.5,
+        "glossary": [],
+        "folder": "",
+        "format": "md",
+        "retention_days": None,
+        "subtitle_font_size": 22,
+        "subtitle_opacity": 0.7,
+        "subtitle_lines": 2,
+        "offline": False,
+        "launch_at_login": False,
+    }
+
+
+def apply_glossary(text: str, rules: list) -> str:
+    """Замена по границе слова, без учёта регистра. Пустая замена забирает слово и запятую за ним."""
+
+    pairs: list[tuple[str, str]] = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        source = rule.get("from")
+        replacement = rule.get("to")
+        if not isinstance(source, str) or not isinstance(replacement, str):
+            continue
+        source = source.strip()
+        if source:
+            pairs.append((source, replacement))
+    pairs.sort(key=lambda item: len(item[0]), reverse=True)
+    for source, replacement in pairs:
+        if replacement == "":
+            pattern = re.compile(rf"(?<!\w){re.escape(source)}(?!\w)\s*,?\s*", re.IGNORECASE)
+            text = pattern.sub(" ", text)
+        else:
+            pattern = re.compile(rf"(?<!\w){re.escape(source)}(?!\w)", re.IGNORECASE)
+            text = pattern.sub(lambda _match, value=replacement: value, text)
+    return " ".join(text.split())
+
+
+class SettingsStore:
+    def __init__(self, path: Path) -> None:
+        self.path = path.expanduser()
+
+    def load(self) -> dict:
+        document = defaults()
+        if not self.path.is_file():
+            return document
+        try:
+            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return document
+        if not isinstance(loaded, dict):
+            return document
+        for key, value in loaded.items():
+            if key not in document:
+                continue
+            try:
+                document[key] = _field(key, value)
+            except ServiceError:
+                continue
+        return document
+
+    def update(self, patch: dict) -> dict:
+        if not isinstance(patch, dict):
+            raise ServiceError("invalid_settings", "Нужен JSON-объект")
+        document = self.load()
+        for key, value in patch.items():
+            if key not in document:
+                continue
+            document[key] = _field(key, value)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        temporary = self.path.with_suffix(".json.tmp")
+        temporary.write_text(payload, encoding="utf-8")
+        os.replace(temporary, self.path)
+        return document
+
+
+def _field(key: str, value):
+    if key == "audio_source":
+        if value not in _SOURCES:
+            raise ServiceError("invalid_settings", "Источник звука: system или applications")
+        return value
+    if key == "format":
+        if value not in _FORMATS:
+            raise ServiceError("invalid_settings", "Формат: md, txt или srt")
+        return value
+    if key in ("prevent_sleep", "pause_on_silence", "offline", "launch_at_login"):
+        if not isinstance(value, bool):
+            raise ServiceError("invalid_settings", f"{key} должен быть true или false")
+        return value
+    if key == "vad_threshold":
+        return _number(key, value, 0.15, 0.85)
+    if key == "subtitle_font_size":
+        return _number(key, value, 12, 48)
+    if key == "subtitle_opacity":
+        return _number(key, value, 0, 1)
+    if key == "subtitle_lines":
+        if value not in (1, 2, 3):
+            raise ServiceError("invalid_settings", "Число строк: 1, 2 или 3")
+        return value
+    if key == "retention_days":
+        if value is None:
+            return None
+        if value not in _RETENTION:
+            raise ServiceError("invalid_settings", "Автоудаление: никогда, 7, 30 или 90 дней")
+        return value
+    if key == "folder":
+        if not isinstance(value, str) or "\n" in value or "\x00" in value or len(value) > 1024:
+            raise ServiceError("invalid_settings", "Папка должна быть путём")
+        return value.strip()
+    if key == "application_ids":
+        return _strings(value, "Список приложений")
+    if key == "glossary":
+        return _glossary(value)
+    if key == "hotkey":
+        return _hotkey(value)
+    raise ServiceError("invalid_settings", f"Неизвестное поле {key}")
+
+
+def _number(key: str, value, low: float, high: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ServiceError("invalid_settings", f"{key} должен быть числом")
+    number = float(value)
+    if number < low or number > high:
+        raise ServiceError("invalid_settings", f"{key} вне диапазона {low}–{high}")
+    return number
+
+
+def _strings(value, label: str) -> list[str]:
+    if not isinstance(value, list) or len(value) > 40:
+        raise ServiceError("invalid_settings", f"{label} — это список строк")
+    result = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ServiceError("invalid_settings", f"{label} — это список строк")
+        item = item.strip()
+        if not item or len(item) > 200:
+            raise ServiceError("invalid_settings", f"{label}: пустой или слишком длинный идентификатор")
+        if item not in result:
+            result.append(item)
+    return result
+
+
+def _glossary(value) -> list[dict]:
+    if not isinstance(value, list) or len(value) > 100:
+        raise ServiceError("invalid_settings", "Глоссарий — это список замен")
+    result = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise ServiceError("invalid_settings", "Замена — это объект from и to")
+        source = item.get("from")
+        replacement = item.get("to")
+        if not isinstance(source, str) or not isinstance(replacement, str):
+            raise ServiceError("invalid_settings", "Замена — это строки from и to")
+        source = source.strip()
+        if not source or len(source) > 80 or len(replacement) > 80:
+            raise ServiceError("invalid_settings", "Текст замены пустой или длиннее 80 символов")
+        result.append({"from": source, "to": replacement})
+    return result
+
+
+def _hotkey(value):
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ServiceError("invalid_settings", "Горячая клавиша — это объект или null")
+    key_code = value.get("key_code")
+    modifiers = value.get("modifiers")
+    if isinstance(key_code, bool) or isinstance(modifiers, bool):
+        raise ServiceError("invalid_settings", "Код клавиши и модификаторы — целые числа")
+    if not isinstance(key_code, int) or not isinstance(modifiers, int):
+        raise ServiceError("invalid_settings", "Код клавиши и модификаторы — целые числа")
+    if not 0 <= key_code <= 127 or not 0 <= modifiers <= 0xFFFF:
+        raise ServiceError("invalid_settings", "Код клавиши или модификаторы вне диапазона")
+    return {"key_code": key_code, "modifiers": modifiers}

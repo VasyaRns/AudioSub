@@ -1,0 +1,5 @@
+// Подпись сборки. По умолчанию сертификат Apple Development.
+// DEVELOPMENT_TEAM — 10 символов Team ID. Можно оставить пустым и передать в xcodebuild.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = Apple Development
+DEVELOPMENT_TEAM = 79KG28A6K5

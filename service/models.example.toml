@@ -1,0 +1,14 @@
+# Реестр моделей. Рабочий файл — ~/Library/Application Support/AudioSub/models.toml,
+# его создаёт `models add`. Здесь только форма записи, папка не обязана существовать.
+active = ""
+
+# [models.gigaam-v3-e2e-ctc]
+# kind = "offline"
+# language = "ru"
+# backend = "onnx-asr"
+# path = "~/models/gigaam-v3-e2e-ctc"
+#
+# [models.gigaam-v3-e2e-ctc.options]
+# model = "gigaam-v3-e2e-ctc"
+# quantization = "int8"
+# providers = ["CPUExecutionProvider"]  # по умолчанию; CoreML на int8 медленнее

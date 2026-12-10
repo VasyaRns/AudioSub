@@ -1,4 +1,3 @@
-import AppKit
 import CoreGraphics
 import SwiftUI
 
@@ -50,20 +49,23 @@ struct MainWindow: View {
     @State private var section = AppSection.dashboard
     @State private var health: ServiceHealth?
     @State private var stats: ServiceStats?
+    /// Макет не прячет сайдбар. Если колонка всё же свернётся, возвращаем её.
+    @State private var columnVisibility = NavigationSplitViewVisibility.all
 
-    // NavigationSplitView на macOS умеет прятать сайдбар, а макет требует его всегда.
-    // Поэтому обычный HStack: сайдбар фиксированной ширины плюс содержимое раздела.
+    // Колонка сайдбара сама уходит под заголовок, светофор рисует система и не перекрывает текст.
     var body: some View {
-        HStack(spacing: 0) {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
-                .frame(width: 200)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 200, max: 200)
+                .toolbar(removing: .sidebarToggle)
+        } detail: {
             detail
+                .toolbar(removing: .title)
         }
+        .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 960, minHeight: 560)
-        // Заголовок окна скрыт, светофор окна лежит поверх сайдбара, как в макете.
-        .ignoresSafeArea()
-        .toolbar(.hidden, for: .windowToolbar)
-        .background(WindowChrome())
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .containerBackground(Palette.window, for: .window)
         .tint(Palette.accent)
         .preferredColorScheme(.dark)
         .task { await poll() }
@@ -71,6 +73,11 @@ struct MainWindow: View {
         .onAppear { applyRequestedSection(model.requestedSection) }
         .onChange(of: model.requestedSection) { _, value in
             applyRequestedSection(value)
+        }
+        .onChange(of: columnVisibility) { _, value in
+            if value == .detailOnly {
+                columnVisibility = .all
+            }
         }
     }
 
@@ -98,7 +105,7 @@ struct MainWindow: View {
                     .foregroundStyle(Palette.text)
             }
             .padding(.horizontal, 10)
-            .padding(.top, 48)
+            .padding(.top, 8)
             .padding(.bottom, 18)
 
             ForEach(AppSection.allCases) { item in
@@ -129,7 +136,7 @@ struct MainWindow: View {
         }
         .padding(.horizontal, 15)
         .padding(.bottom, 16)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.sidebar)
     }
 
@@ -214,151 +221,6 @@ struct MainWindow: View {
             }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
         }
-    }
-}
-
-/// Окно дашборда. `close()` для SwiftUI — это конец последней сцены, и приложение завершается.
-/// Поэтому красная кнопка и ⌘W только прячут окно. Выход из процесса — пункт «Выйти» у иконки меню-бара.
-enum DashboardWindow {
-    static func showExisting() -> Bool {
-        guard let window = WindowChrome.tracked.allObjects.first else { return false }
-        window.makeKeyAndOrderFront(nil)
-        WindowChrome.install(on: window)
-        NSApp.activate()
-        return true
-    }
-}
-
-/// Скрытый заголовок кладёт содержимое поверх светофора, из-за этого кнопки есть, но их не видно.
-private struct WindowChrome: NSViewRepresentable {
-    static let tracked = NSHashTable<NSWindow>.weakObjects()
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
-        DispatchQueue.main.async { WindowChrome.install(on: view.window) }
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async { WindowChrome.install(on: nsView.window) }
-    }
-
-    private static var monitor: Any?
-    private static var proxyKey = 0
-
-    static func install(on window: NSWindow?) {
-        guard let window else { return }
-        window.styleMask.insert([.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.isMovableByWindowBackground = true
-        tracked.add(window)
-        hideOnClose(window)
-        raiseButtons(of: window)
-        wire(window.standardWindowButton(.closeButton), #selector(DashboardClose.hide(_:)), DashboardClose.shared)
-        wire(window.standardWindowButton(.miniaturizeButton), #selector(NSWindow.miniaturize(_:)), window)
-        wire(window.standardWindowButton(.zoomButton), #selector(NSWindow.zoom(_:)), window)
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { event in
-            guard let host = event.window, tracked.contains(host) else { return event }
-            if event.type == .keyDown,
-               event.modifierFlags.contains(.command),
-               event.charactersIgnoringModifiers == "w" {
-                host.orderOut(nil)
-                return nil
-            }
-            let point = event.locationInWindow
-            if let button = host.standardWindowButton(.closeButton), hit(button, point) {
-                host.orderOut(nil)
-                return nil
-            }
-            if let button = host.standardWindowButton(.miniaturizeButton), hit(button, point) {
-                host.miniaturize(nil)
-                return nil
-            }
-            if let button = host.standardWindowButton(.zoomButton), hit(button, point) {
-                host.zoom(nil)
-                return nil
-            }
-            return event
-        }
-    }
-
-    /// Делегат SwiftUI остаётся следующим в цепочке: нам нужен только запрет настоящего `close()`.
-    private static func hideOnClose(_ window: NSWindow) {
-        if let proxy = objc_getAssociatedObject(window, &proxyKey) as? DashboardCloseProxy {
-            if window.delegate !== proxy {
-                proxy.next = window.delegate
-                window.delegate = proxy
-            }
-            return
-        }
-        let proxy = DashboardCloseProxy()
-        proxy.next = window.delegate
-        objc_setAssociatedObject(window, &proxyKey, proxy, .OBJC_ASSOCIATION_RETAIN)
-        window.delegate = proxy
-    }
-
-    /// Кнопки остаются системными, но их контейнер поднимается над непрозрачным сайдбаром.
-    private static func raiseButtons(of window: NSWindow) {
-        guard let buttons = window.standardWindowButton(.closeButton)?.superview,
-              let frameView = window.contentView?.superview else { return }
-        let height = frameView.bounds.height
-        guard height > 40 else { return }
-        let current = buttons.convert(buttons.bounds, to: frameView)
-        let visible = current.width > 20 && current.minY > height - 40 && current.maxY <= height + 2
-        let frame = visible
-            ? current
-            : NSRect(x: 12, y: height - 26, width: max(current.width, 58), height: max(current.height, 16))
-        if buttons.superview !== frameView {
-            buttons.removeFromSuperview()
-            frameView.addSubview(buttons)
-        }
-        frameView.addSubview(buttons, positioned: .above, relativeTo: nil)
-        buttons.frame = frame
-        buttons.isHidden = false
-        buttons.alphaValue = 1
-    }
-
-    private static func wire(_ button: NSButton?, _ action: Selector, _ target: AnyObject?) {
-        guard let button else { return }
-        button.isHidden = false
-        button.isEnabled = true
-        button.alphaValue = 1
-        button.target = target
-        button.action = action
-    }
-
-    private static func hit(_ button: NSButton, _ point: NSPoint) -> Bool {
-        button.convert(button.bounds, to: nil).insetBy(dx: -4, dy: -4).contains(point)
-    }
-}
-
-private final class DashboardClose: NSObject {
-    static let shared = DashboardClose()
-
-    @objc func hide(_ sender: Any?) {
-        let window = (sender as? NSView)?.window ?? NSApp.keyWindow
-        window?.orderOut(nil)
-    }
-}
-
-private final class DashboardCloseProxy: NSObject, NSWindowDelegate {
-    weak var next: NSWindowDelegate?
-
-    func windowShouldClose(_ window: NSWindow) -> Bool {
-        window.orderOut(nil)
-        return false
-    }
-
-    override func responds(to selector: Selector!) -> Bool {
-        if selector == #selector(windowShouldClose(_:)) { return true }
-        return next?.responds(to: selector) ?? super.responds(to: selector)
-    }
-
-    override func forwardingTarget(for selector: Selector!) -> Any? {
-        if next?.responds(to: selector) == true { return next }
-        return super.forwardingTarget(for: selector)
     }
 }
 

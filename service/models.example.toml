@@ -12,3 +12,16 @@ active = ""
 # model = "gigaam-v3-e2e-ctc"
 # quantization = "int8"
 # providers = ["CPUExecutionProvider"]  # по умолчанию; CoreML на int8 медленнее
+#
+# GigaAM v4 — ONNX-экспорт istupakov/gigaam-v4-onnx, не веса ai-sage/GigaAM-v4.
+# Имена: gigaam-v4-e2e-ctc, gigaam-v4-ctc, gigaam-v4-e2e-rnnt, gigaam-v4-rnnt.
+# [models.gigaam-v4-e2e-ctc]
+# kind = "offline"
+# language = "ru"
+# backend = "onnx-asr"
+# path = "~/models/gigaam-v4-onnx"
+#
+# [models.gigaam-v4-e2e-ctc.options]
+# model = "gigaam-v4-e2e-ctc"
+# quantization = "int8"
+# providers = ["CPUExecutionProvider"]

@@ -69,8 +69,10 @@ struct ModelsPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { await model.refresh() }
         .onChange(of: link) { _, _ in
-            if downloadTask == nil, case .ready = phase {
-                phase = .idle
+            // Ошибка прошлой проверки не должна висеть на уже исправленной строке.
+            if downloadTask == nil {
+                if case .ready = phase { phase = .idle }
+                if case .failed = phase { phase = .idle }
             }
         }
     }
@@ -116,7 +118,7 @@ struct ModelsPage: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .tint(Palette.accent)
-                .disabled(checking || downloadTask != nil || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(checking || downloadTask != nil || Self.modelLink(link).isEmpty)
             }
             result
                 .padding(.top, 2)
@@ -307,8 +309,14 @@ struct ModelsPage: View {
         return false
     }
 
+    /// Первая строка вставки. Однострочное поле прячет хвост, а сервис из-за него отклонял ссылку.
+    private static func modelLink(_ raw: String) -> String {
+        let line = raw.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        return line.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func inspect() async {
-        let url = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = Self.modelLink(link)
         guard let endpoint = model.endpoint else {
             phase = .failed("Сервис не запущен. Дождитесь «Сервис работает» или сначала установите модель.")
             return

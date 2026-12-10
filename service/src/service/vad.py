@@ -104,6 +104,16 @@ class Segmenter:
         self._append_pending()
         return self._close(keep_short=True)
 
+    def open_audio(self) -> tuple[int, float, np.ndarray] | None:
+        """Копия открытой фразы, если речи уже больше минимума. Состояние не меняет."""
+
+        if not self._active or not self._hops:
+            return None
+        audio = np.concatenate(self._hops)
+        if len(audio) < self._min_speech:
+            return None
+        return self._generation, self._start / SAMPLE_RATE, audio.copy()
+
     def overlong(self) -> tuple[int, np.ndarray] | None:
         """Первые `max_phrase` сэмплов открытой фразы, если она уже длиннее лимита. Состояние не меняет."""
 

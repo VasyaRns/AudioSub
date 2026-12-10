@@ -28,6 +28,18 @@ def frames(data: bytes) -> list[bytes]:
     return [data[offset : offset + 960] for offset in range(0, len(data), 960)]
 
 
+def test_pause_and_partial_interval_stay_in_range(tmp_path):
+    from service.errors import ServiceError
+
+    store = SettingsStore(tmp_path / "settings.json")
+    saved = store.update({"pause_ms": 400, "partial_interval_ms": 0})
+    assert saved["pause_ms"] == 400
+    assert saved["partial_interval_ms"] == 0
+    with pytest.raises(ServiceError):
+        store.update({"pause_ms": 50})
+    assert SettingsStore(store.path).load()["pause_ms"] == 400
+
+
 def test_missing_file_is_defaults_and_stays_missing(tmp_path):
     path = tmp_path / "settings.json"
     store = SettingsStore(path)
@@ -168,7 +180,10 @@ def test_server_writes_glossary_into_the_file_and_socket(tmp_path):
             for frame in frames(speech):
                 await client.send(frame)
             async with asyncio.timeout(5):
-                message = json.loads(await client.recv())
+                while True:
+                    message = json.loads(await client.recv())
+                    if not message.get("partial"):
+                        break
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

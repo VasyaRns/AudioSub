@@ -29,6 +29,9 @@ def defaults() -> dict:
         "pause_on_silence": True,
         "hotkey": dict(DEFAULT_HOTKEY),
         "vad_threshold": 0.5,
+        # Тишина до финала и шаг промежуточной гипотезы. Читаются при новом WebSocket.
+        "pause_ms": 250,
+        "partial_interval_ms": 320,
         "glossary": [],
         "folder": "",
         "format": "md",
@@ -120,6 +123,13 @@ def _field(key: str, value):
         return value
     if key == "vad_threshold":
         return _number(key, value, 0.15, 0.85)
+    if key == "pause_ms":
+        return int(_number(key, value, 160, 800))
+    if key == "partial_interval_ms":
+        # 0 выключает гипотезы по ходу речи: в сокет уходит только финал после паузы.
+        if value == 0:
+            return 0
+        return int(_number(key, value, 160, 2000))
     if key == "subtitle_font_size":
         return _number(key, value, 12, 48)
     if key == "subtitle_opacity":

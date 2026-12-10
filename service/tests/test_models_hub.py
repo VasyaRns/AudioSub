@@ -141,6 +141,21 @@ def test_parse_url_accepts_tree_revision():
     assert parse_url("https://huggingface.co/ai-sage/GigaAM-v4") == ("ai-sage/GigaAM-v4", "")
     assert parse_url("huggingface.co/ai-sage/GigaAM-v4/") == ("ai-sage/GigaAM-v4", "")
     assert parse_url("https://huggingface.co/ai-sage/GigaAM-v4/tree/main") == ("ai-sage/GigaAM-v4", "main")
+    assert parse_url("https://huggingface.co/ai-sage/GigaAM-v4/tree/ctc") == ("ai-sage/GigaAM-v4", "ctc")
+    assert parse_url("https://huggingface.co/ai-sage/GigaAM-v4?not-for-all-audiences=true") == (
+        "ai-sage/GigaAM-v4",
+        "",
+    )
+    assert parse_url("https://huggingface.co/ai-sage/GigaAM-v4\nскопировано с страницы") == (
+        "ai-sage/GigaAM-v4",
+        "",
+    )
+    assert parse_url("`https://huggingface.co/ai-sage/GigaAM-v4`") == ("ai-sage/GigaAM-v4", "")
+    assert parse_url("https://huggingface.co/ai-sage/GigaAM-v4\u200b") == ("ai-sage/GigaAM-v4", "")
+    assert parse_url("https://huggingface.co/ai-sage/GigaAM-v4/blob/main/README.md") == (
+        "ai-sage/GigaAM-v4",
+        "",
+    )
     with pytest.raises(Exception) as error:
         parse_url("https://github.com/ai-sage/GigaAM-v4")
     assert error.value.code == "invalid_url"
@@ -148,20 +163,114 @@ def test_parse_url_accepts_tree_revision():
         parse_url("https://huggingface.co/datasets/ai-sage/GigaAM-v4")
 
 
-def test_gigaam_v4_is_unsupported_and_downloads_nothing(tmp_path, registry):
+def test_gigaam_v4_weights_redirect_and_download_nothing(tmp_path, registry):
     fake = HubFake(v4_card())
     hub = Hub(opener=fake.opener, token_reader=lambda: None)
-    inspected = hub.inspect(V4)
+    inspected = hub.inspect(V4 + "/tree/ctc")
+    assert inspected.repo == "istupakov/gigaam-v4-onnx"
     assert inspected.supported is False
-    assert "не поддерживается" in inspected.message
+    assert "istupakov/gigaam-v4-onnx" in inspected.message
+    assert ".py" in inspected.message
     assert inspected.license == "mit"
     assert inspected.noncommercial is False
+    assert fake.calls[0][0] == "https://huggingface.co/api/models/istupakov/gigaam-v4-onnx?blobs=true"
     with client_for(tmp_path, hub) as client:
-        response = client.post("/models/download", json={"url": V4})
+        response = client.post("/models/download", json={"url": V4, "revision": "ctc"})
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "unsupported_format"
     assert not any("/resolve/" in url for url, _ in fake.calls)
+    assert not any("/revision/ctc" in url for url, _ in fake.calls)
     assert not registry.exists()
+
+
+def v4_onnx_blobs() -> dict[str, bytes]:
+    return {
+        "v4_ctc.onnx": b"fp32-weights",
+        "v4_ctc.int8.onnx": b"int8-weights",
+        "v4_ctc_vocab.txt": b"raw-vocab",
+        "v4_ctc_e2e_vocab.txt": b"e2e-vocab",
+        "v4_rnnt_encoder.int8.onnx": b"encoder",
+        "v4_rnnt_decoder.int8.onnx": b"decoder",
+        "v4_rnnt_joint.int8.onnx": b"joint",
+        "v4_rnnt_e2e_decoder.int8.onnx": b"e2e-decoder",
+        "v4_rnnt_e2e_joint.int8.onnx": b"e2e-joint",
+        "v4_rnnt_vocab.txt": b"rnnt-vocab",
+        "v4_rnnt_e2e_vocab.txt": b"rnnt-e2e-vocab",
+        "config.json": b'{"version":"v4"}',
+        "modeling_gigaam.py": b"code",
+        "weights.bin": b"pickle",
+    }
+
+
+def v4_onnx_card() -> dict:
+    blobs = v4_onnx_blobs()
+    siblings = []
+    for name, data in blobs.items():
+        sha = digest(data) if name.endswith(".onnx") else None
+        siblings.append(sibling(name, data, sha))
+    return card(siblings, language=["ru", "en"])
+
+
+def test_gigaam_v4_onnx_repo_picks_int8_e2e_ctc(tmp_path, registry, fake_load):
+    blobs = v4_onnx_blobs()
+    fake = HubFake(v4_onnx_card(), blobs)
+    hub = Hub(opener=fake.opener, token_reader=lambda: None)
+    inspected = hub.inspect("https://huggingface.co/ai-sage/GigaAM-v4")
+    assert inspected.supported is True
+    assert inspected.repo == "istupakov/gigaam-v4-onnx"
+    assert inspected.model == "gigaam-v4-e2e-ctc"
+    assert inspected.quantization == "int8"
+    assert [item.name for item in inspected.download] == [
+        "v4_ctc.int8.onnx",
+        "v4_ctc_e2e_vocab.txt",
+        "config.json",
+    ]
+    with client_for(tmp_path, hub) as client:
+        with client.stream("POST", "/models/download", json={"url": V4}) as response:
+            assert response.status_code == 200
+            body = events(response)
+    assert body[-1]["event"] == "done"
+    assert body[-1]["id"] == "gigaam-v4-onnx"
+    assert body[-1]["name"] == "GigaAM v4 · e2e CTC"
+    folder = Path(body[-1]["path"])
+    assert (folder / "v4_ctc.int8.onnx").read_bytes() == blobs["v4_ctc.int8.onnx"]
+    assert not (folder / "modeling_gigaam.py").exists()
+    assert not (folder / "weights.bin").exists()
+    assert not (folder / "v4_ctc.onnx").exists()
+    assert not (folder / "v4_rnnt_encoder.int8.onnx").exists()
+    assert fake_load[0]["model"] == "gigaam-v4-e2e-ctc"
+    assert fake_load[0]["quantization"] == "int8"
+    resolved = [url for url, _ in fake.calls if "/resolve/" in url]
+    assert resolved == [
+        f"https://huggingface.co/istupakov/gigaam-v4-onnx/resolve/{SHA}/v4_ctc.int8.onnx",
+        f"https://huggingface.co/istupakov/gigaam-v4-onnx/resolve/{SHA}/v4_ctc_e2e_vocab.txt",
+        f"https://huggingface.co/istupakov/gigaam-v4-onnx/resolve/{SHA}/config.json",
+    ]
+
+
+def test_gigaam_v4_rnnt_matches_when_ctc_files_are_absent(registry):
+    names = [
+        "v4_rnnt_encoder.int8.onnx",
+        "v4_rnnt_decoder.int8.onnx",
+        "v4_rnnt_e2e_decoder.int8.onnx",
+        "v4_rnnt_joint.int8.onnx",
+        "v4_rnnt_e2e_joint.int8.onnx",
+        "v4_rnnt_vocab.txt",
+        "config.json",
+    ]
+    payload = card([sibling(name, b"x") for name in names])
+    inspected = Hub(opener=HubFake(payload).opener, token_reader=lambda: None).inspect(
+        "https://huggingface.co/istupakov/gigaam-v4-onnx"
+    )
+    assert inspected.supported is True
+    assert inspected.model == "gigaam-v4-rnnt"
+    assert [item.name for item in inspected.download] == [
+        "v4_rnnt_encoder.int8.onnx",
+        "v4_rnnt_decoder.int8.onnx",
+        "v4_rnnt_joint.int8.onnx",
+        "v4_rnnt_vocab.txt",
+        "config.json",
+    ]
 
 
 def test_noncommercial_license_flag(registry):

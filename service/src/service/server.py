@@ -23,7 +23,13 @@ from service.vad import SAMPLE_RATE, Phrase, Probability, Segmenter
 from service.words import TimedRecognize, cut_window, split_long
 
 HOST = "127.0.0.1"
-PAUSE_MS = 400
+# Тишина до финала. Раньше 400 мс, и строка появлялась только когда фраза уже кончилась.
+# 250 мс — около восьми шагов Silero (32 мс). Короче пауза легко режет фразу на вдохе.
+PAUSE_MS = 250
+# Пока речь идёт, гипотеза считается заново не чаще чем раз в 320 мс нового звука
+# и только если предыдущий проход уже закончился. Иначе на растущем окне копится очередь,
+# а CPU всё равно успевает один полный проход.
+PARTIAL_INTERVAL_MS = 320
 # Порог transcribe() из карточки ai-sage/GigaAM-v3 (LONGFORM_THRESHOLD): длиннее модель не обещает.
 DEFAULT_MAX_PHRASE_S = 25.0
 # 30 мс PCM — 960 байт; запас на случай, если клиент склеит несколько кадров.
@@ -43,6 +49,7 @@ class Pending:
     closed: float
     samples: np.ndarray | None = None
     text: str | None = None
+    partial: bool = False
 
 
 def _pending(phrase: Phrase, closed: float) -> Pending:
@@ -81,13 +88,17 @@ async def run(
     async def handler(connection: ServerConnection) -> None:
         current = settings.load() if settings is not None else None
         if current is None:
-            segmenter = Segmenter(make_vad(), pause_ms=PAUSE_MS, max_phrase_s=max_phrase_s)
+            pause_ms = PAUSE_MS
+            partial_ms = PARTIAL_INTERVAL_MS
+            segmenter = Segmenter(make_vad(), pause_ms=pause_ms, max_phrase_s=max_phrase_s)
             defer = False
             file_format = "md"
         else:
+            pause_ms = int(current["pause_ms"])
+            partial_ms = int(current["partial_interval_ms"])
             segmenter = Segmenter(
                 make_vad(),
-                pause_ms=PAUSE_MS,
+                pause_ms=pause_ms,
                 max_phrase_s=max_phrase_s,
                 threshold=current["vad_threshold"],
             )
@@ -103,6 +114,8 @@ async def run(
             defer=defer,
             file_format=file_format,
             settings=settings,
+            pause_ms=pause_ms,
+            partial_interval_ms=partial_ms,
         )
 
     def authorize(connection: ServerConnection, request: Request) -> Response | None:
@@ -178,6 +191,8 @@ async def _serve_connection(
     defer: bool = False,
     file_format: str = "md",
     settings=None,
+    pause_ms: int = PAUSE_MS,
+    partial_interval_ms: int = PARTIAL_INTERVAL_MS,
 ) -> None:
     # None — конец потока: отправитель дорабатывает очередь и выходит.
     phrases: asyncio.Queue[Pending | None] = asyncio.Queue(maxsize=MAX_QUEUED_PHRASES)
@@ -192,6 +207,55 @@ async def _serve_connection(
         )
     )
     split_task: asyncio.Task[None] | None = None
+    partial_task: asyncio.Task[None] | None = None
+    # Финал увеличивает эпоху: гипотеза, посчитанная по уже закрытой фразе, в сокет не попадает.
+    epoch = 0
+    last_partial_n = 0
+    last_generation = -1
+
+    async def emit_final(item: Pending) -> None:
+        nonlocal epoch, last_partial_n
+        epoch += 1
+        last_partial_n = 0
+        await phrases.put(item)
+
+    async def consider_partial() -> None:
+        nonlocal partial_task, last_partial_n, last_generation
+        if partial_interval_ms <= 0 or (partial_task is not None and not partial_task.done()):
+            return
+        snap = segmenter.open_audio()
+        if snap is None:
+            return
+        generation, start, audio = snap
+        if generation != last_generation:
+            last_generation = generation
+            last_partial_n = 0
+        step = int(partial_interval_ms * SAMPLE_RATE / 1000)
+        if len(audio) < step or len(audio) - last_partial_n < step:
+            return
+        last_partial_n = len(audio)
+        seen = epoch
+        samples = audio
+
+        async def run_partial() -> None:
+            try:
+                text = await asyncio.to_thread(recognize, samples)
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+                return
+            if seen != epoch or not isinstance(text, str):
+                return
+            text = text.strip()
+            if not text:
+                return
+            try:
+                phrases.put_nowait(
+                    Pending(start, start + len(samples) / SAMPLE_RATE, time.monotonic(), text=text, partial=True)
+                )
+            except asyncio.QueueFull:
+                return
+
+        partial_task = asyncio.create_task(run_partial())
 
     async def consider_split() -> None:
         nonlocal split_task
@@ -218,19 +282,19 @@ async def _serve_connection(
             bounds = segmenter.commit(generation, count)
             if bounds is None:
                 return
-            await phrases.put(Pending(bounds[0], bounds[1], closed, text=text))
+            await emit_final(Pending(bounds[0], bounds[1], closed, text=text))
 
         split_task = asyncio.create_task(run_split())
 
     try:
         while True:
             try:
-                async with asyncio.timeout(PAUSE_MS / 1000):
+                async with asyncio.timeout(pause_ms / 1000):
                     message = await connection.recv()
             except TimeoutError:
                 # Клиент замолчал посреди фразы: пауза в потоке не придёт, закрываем по часам.
                 if (phrase := segmenter.flush()) is not None:
-                    await phrases.put(_pending(phrase, time.monotonic()))
+                    await emit_final(_pending(phrase, time.monotonic()))
                 continue
             except ConnectionClosed:
                 return
@@ -239,7 +303,7 @@ async def _serve_connection(
                     # Сначала забираем хвост. Окно, которое ещё считается, увидит новое поколение и не отрежет его.
                     phrase = segmenter.flush()
                     if phrase is not None:
-                        await phrases.put(_pending(phrase, time.monotonic()))
+                        await emit_final(_pending(phrase, time.monotonic()))
                     await phrases.put(None)
                     await sender
                     return
@@ -248,9 +312,12 @@ async def _serve_connection(
             if journal is not None:
                 journal.note_audio(message)
             for phrase in segmenter.feed(message):
-                await phrases.put(_pending(phrase, time.monotonic()))
+                await emit_final(_pending(phrase, time.monotonic()))
+            await consider_partial()
             await consider_split()
     finally:
+        if partial_task is not None and not partial_task.done():
+            partial_task.cancel()
         if split_task is not None and not split_task.done():
             split_task.cancel()
         if not sender.done():
@@ -284,33 +351,43 @@ async def _send_transcripts(
     settings=None,
 ) -> None:
     next_id = 1
+    draft_shown = False
     while True:
         item = await phrases.get()
         if item is None:
             return
         for part in await _expand(item, timed, max_samples):
             text = part.text
-            if text is None:
-                if part.samples is None:
-                    continue
+            if text is None and part.samples is not None:
                 try:
-                    text = await asyncio.to_thread(recognize, part.samples)
+                    text = (await asyncio.to_thread(recognize, part.samples)).strip()
                 except Exception:
                     traceback.print_exc(file=sys.stderr)
-                    continue
-                text = text.strip()
-            if settings is not None:
+            if text and settings is not None:
                 text = apply_glossary(text, settings.load()["glossary"])
             if not text:
+                # Финал пустой, а гипотеза уже на экране: пустая гипотеза стирает черновую строку.
+                if not part.partial and draft_shown:
+                    draft_shown = False
+                    payload = {"id": next_id, "start": round(part.start, 3), "end": round(part.end, 3), "text": "", "partial": True}
+                    try:
+                        await connection.send(json.dumps(payload, ensure_ascii=False))
+                    except ConnectionClosed:
+                        return
                 continue
-            if journal is not None and session_id is not None:
+            draft_shown = part.partial
+            # Гипотеза не пишется в файл: её сменит следующая или финал с тем же id.
+            if not part.partial and journal is not None and session_id is not None:
                 latency_ms = max(0, int(round((time.monotonic() - part.closed) * 1000)))
                 await asyncio.to_thread(
                     journal.append_phrase, session_id, part.start, part.end, text, latency_ms
                 )
             payload = {"id": next_id, "start": round(part.start, 3), "end": round(part.end, 3), "text": text}
+            if part.partial:
+                payload["partial"] = True
+            else:
+                next_id += 1
             try:
                 await connection.send(json.dumps(payload, ensure_ascii=False))
             except ConnectionClosed:
                 return
-            next_id += 1

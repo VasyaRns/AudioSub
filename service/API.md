@@ -24,6 +24,8 @@
 
 Живая фраза дописывается так: `[HH:MM:SS] текст` и `fsync`. Часы строки — начало сессии плюс смещение начала речи, обрезанное до секунды. В базе `start_ms` и `end_ms` — миллисекунды от начала звука сессии, без этой обрезки. `latency_ms` — от закрытия фразы сегментатором до готового текста. `n` фразы начинается с 1.
 
+Кадр WebSocket с готовой фразой: `{"id","start","end","text"}`. Пока речь не закрыта паузой, тот же `id` приходит с `"partial": true` — промежуточная гипотеза. В файл и базу она не пишется, следующая гипотеза её заменяет. Финал без `partial` фиксирует фразу и увеличивает `id`. Гипотеза пересчитывается не чаще `partial_interval_ms` нового звука и только если предыдущий проход уже закончился.
+
 ## GET /health
 
 Базу не перечитывает.
@@ -58,6 +60,8 @@
   "hotkey": {"key_code": 1, "modifiers": 2304},
   "launch_at_login": false,
   "offline": false,
+  "partial_interval_ms": 320,
+  "pause_ms": 250,
   "pause_on_silence": true,
   "prevent_sleep": true,
   "retention_days": null,
@@ -68,7 +72,7 @@
 }
 ```
 
-`audio_source` — `system` или `applications`. `format` — `md`, `txt` или `srt`: новые сессии пишутся с этим расширением. Уже лежащий в эту минуту файл не меняет расширение. `folder` пустой — это `~/Documents/Subtitles`. `AUDIOSUB_SUBTITLES` сильнее поля. `retention_days` — `null` (никогда), `7`, `30` или `90`: при сверке папки более старые файлы сессий удаляются. `pause_on_silence` откладывает файл до первой фразы. `vad_threshold` от 0.15 до 0.85, читается в начале подключения. `glossary` применяется к финальному тексту до файла, базы и кадра WebSocket: граница слова, без регистра; пустое `to` убирает слово. `hotkey` — `null` или `{"key_code", "modifiers"}` (Carbon: `modifiers` 2304 — ⌘⌥). Модель здесь не хранится, её выбирает `POST /models/use`.
+`audio_source` — `system` или `applications`. `format` — `md`, `txt` или `srt`: новые сессии пишутся с этим расширением. Уже лежащий в эту минуту файл не меняет расширение. `folder` пустой — это `~/Documents/Subtitles`. `AUDIOSUB_SUBTITLES` сильнее поля. `retention_days` — `null` (никогда), `7`, `30` или `90`: при сверке папки более старые файлы сессий удаляются. `pause_on_silence` откладывает файл до первой фразы. `vad_threshold` от 0.15 до 0.85, `pause_ms` от 160 до 800 (по умолчанию 250, тишина до финала) и `partial_interval_ms` — 0 или от 160 до 2000 (по умолчанию 320, шаг гипотезы; 0 выключает гипотезы). Все три читаются в начале подключения. `glossary` применяется к гипотезе и к финалу до файла, базы и кадра WebSocket: граница слова, без регистра; пустое `to` убирает слово. `hotkey` — `null` или `{"key_code", "modifiers"}` (Carbon: `modifiers` 2304 — ⌘⌥). Модель здесь не хранится, её выбирает `POST /models/use`.
 
 ## PUT /settings
 
@@ -165,7 +169,7 @@
 
 Ссылка — `huggingface.co/<владелец>/<репозиторий>` или с `/tree/<ревизия>`. Карточка Hub: `GET /api/models/<repo>?blobs=true` (с ревизией — `/revision/<ревизия>`). Поле `token` в теле, если оно есть, уходит в `Authorization: Bearer` и подменяет Связку ключей. Если поля нет, сервис читает токен командой `security find-generic-password -s AudioSub -a huggingface -w`. Публичный репозиторий живёт и без токена. `401`/`403` — `hub_unauthorized`.
 
-Качаются только `.onnx`, `.json`, `.txt`, `.yaml`, `.yml`, `.model`. `.py`, `.pkl` и `.bin` не запрашиваются. Клиент не библиотека `huggingface_hub` и флага `trust_remote_code` не передаёт. Формат — имена файлов против шаблонов onnx-asr 0.12 для GigaAM (CTC и RNN-T, предпочтительно int8). Чужой набор, включая официальный `ai-sage/GigaAM-v4` (safetensors и `modeling_gigaam.py`, без ONNX), даёт `supported: false` и ничего не качает.
+Качаются только `.onnx`, `.json`, `.txt`, `.yaml`, `.yml`, `.model`. `.py`, `.pkl` и `.bin` не запрашиваются. Клиент не библиотека `huggingface_hub` и флага `trust_remote_code` не передаёт. Формат — имена файлов против шаблонов onnx-asr для GigaAM v2, v3 и v4 (CTC и RNN-T, предпочтительно int8, e2e раньше raw). Ссылка `ai-sage/GigaAM-v4` (safetensors и `modeling_gigaam.py`, без ONNX) не скачивается: проверка и закачка идут в `istupakov/gigaam-v4-onnx`, ветки `ctc`/`rnnt`/`ssl` туда не переносятся. Если и в ONNX-репозитории нет подходящих файлов, `supported: false` и ничего не качается.
 
 ## POST /models/inspect
 

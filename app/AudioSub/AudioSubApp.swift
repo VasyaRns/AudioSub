@@ -331,8 +331,14 @@ final class CaptureModel: ObservableObject {
     }
 
     private func received(_ subtitle: Subtitle) {
-        liveLine = subtitle.text
-        subtitlePanel.append(subtitle.text)
+        if !subtitle.text.isEmpty {
+            liveLine = subtitle.text
+        }
+        if subtitle.partial {
+            subtitlePanel.showPartial(subtitle.text)
+        } else {
+            subtitlePanel.append(subtitle.text)
+        }
     }
 
     /// Первая запись списка — самая новая: сервис сортирует по `started_at DESC`.
@@ -770,8 +776,14 @@ struct AudioSubApp: App {
         }
         .defaultSize(width: 1120, height: 720)
         .windowResizability(.contentMinSize)
-        .windowStyle(.hiddenTitleBar)
+        // Скрытый заголовок на macOS 26+ убирает светофор вместе со стеклом title bar.
+        .windowStyle(.titleBar)
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .windowBackgroundDragBehavior(.enabled)
         .defaultLaunchBehavior(.suppressed)
+        .commands {
+            CommandGroup(replacing: .sidebar) { }
+        }
     }
 }
 
@@ -987,8 +999,8 @@ private struct PanelView: View {
 
     private func open(_ section: AppSection) {
         model.requestedSection = section.rawValue
-        // Спрятанное окно ещё живо. openWindow его не показывает, а второе окно не нужно.
-        if DashboardWindow.showExisting() { return }
+        // Окно одно: закрытое openWindow создаёт заново, открытое — выводит вперёд.
+        // Процесс не завершается: см. applicationShouldTerminateAfterLastWindowClosed.
         openWindow(id: MainWindow.windowID)
         // У меню-бар приложения нет Dock-иконки: без активации окно откроется под чужими.
         NSApp.activate()

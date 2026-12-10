@@ -5,7 +5,9 @@ description = "Локальное распознавание для AudioSub"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi==0.166.0",
-    "onnx-asr==0.12.0",
+    # 0.12.0 (последний релиз на PyPI) не знает GigaAM v4. Имена и репозиторий
+    # istupakov/gigaam-v4-onnx есть только в main; пин — коммит 5e88fa2 от 2026-12-10.
+    "onnx-asr @ git+https://github.com/istupakov/onnx-asr.git@5e88fa2acfebfc55f661b1ba4209a6a400d944ad",
     "onnxruntime==1.27.0",
     "tomlkit==0.15.3",
     "uvicorn==0.56.0",

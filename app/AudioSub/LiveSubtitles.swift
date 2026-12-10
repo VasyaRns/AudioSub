@@ -11,6 +11,21 @@ struct Subtitle: Decodable, Equatable {
     var start: Double
     var end: Double
     var text: String
+    /// Промежуточная гипотеза ещё открытой фразы. В файле её нет, финал приходит с тем же `id` без флага.
+    var partial: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, start, end, text, partial
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(Int.self, forKey: .id)
+        start = try container.decode(Double.self, forKey: .start)
+        end = try container.decode(Double.self, forKey: .end)
+        text = try container.decode(String.self, forKey: .text)
+        partial = try container.decodeIfPresent(Bool.self, forKey: .partial) ?? false
+    }
 }
 
 /// Долгоживущий `service.main serve`. Порт выбирает ОС (`--port 0`), сервис печатает его строкой JSON, когда модель загружена.

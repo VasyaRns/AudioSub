@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import threading
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -32,9 +33,26 @@ USER_AGENT = "audiosub/0.1.0"
 KEYCHAIN_SERVICE = "AudioSub"
 KEYCHAIN_ACCOUNT = "huggingface"
 
-# Имена — контракт onnx-asr 0.12 (`_get_model_files`): `?` в шаблоне библиотеки это один символ,
-# поэтому int8 выглядит как `v3_e2e_ctc.int8.onnx`. Чужой ONNX (model.int8.onnx, safetensors) сюда не попадает.
+# Имена — контракт onnx-asr (`model_specs._file_patterns`): `?` в шаблоне библиотеки это один символ,
+# поэтому int8 выглядит как `v4_ctc.int8.onnx`. Чужой ONNX (model.int8.onnx, safetensors) сюда не попадает.
+# v4: один CTC-граф на обе головы, словарь разный; RNN-T делит энкодер, у e2e свои decoder и joint.
 SPECS = (
+    ("gigaam-v4-e2e-ctc", "GigaAM v4 · e2e CTC", "GigaAM CTC", ("v4_ctc*.onnx",), "v4_ctc_e2e_vocab.txt"),
+    (
+        "gigaam-v4-e2e-rnnt",
+        "GigaAM v4 · e2e RNN-T",
+        "GigaAM RNN-T",
+        ("v4_rnnt_encoder*.onnx", "v4_rnnt_e2e_decoder*.onnx", "v4_rnnt_e2e_joint*.onnx"),
+        "v4_rnnt_e2e_vocab.txt",
+    ),
+    ("gigaam-v4-ctc", "GigaAM v4 · CTC", "GigaAM CTC", ("v4_ctc*.onnx",), "v4_ctc_vocab.txt"),
+    (
+        "gigaam-v4-rnnt",
+        "GigaAM v4 · RNN-T",
+        "GigaAM RNN-T",
+        ("v4_rnnt_encoder*.onnx", "v4_rnnt_decoder*.onnx", "v4_rnnt_joint*.onnx"),
+        "v4_rnnt_vocab.txt",
+    ),
     ("gigaam-v3-e2e-ctc", "GigaAM v3 · e2e CTC", "GigaAM CTC", ("v3_e2e_ctc*.onnx",), "v3_e2e_ctc_vocab.txt"),
     (
         "gigaam-v3-e2e-rnnt",
@@ -69,8 +87,18 @@ SPECS = (
     ("gigaam-multilingual-ctc", "GigaAM · CTC", "GigaAM CTC", ("multilingual*_ctc*.onnx",), "multilingual_vocab.txt"),
 )
 
+# Карточка ai-sage/GigaAM-v4 — это веса и modeling_gigaam.py, не ONNX. Резолвер onnx-asr
+# качает istupakov/gigaam-v4-onnx. Ветки ctc/rnnt/ssl есть только у torch-репозитория.
+ONNX_ALIASES = {"ai-sage/gigaam-v4": "istupakov/gigaam-v4-onnx"}
+ALIAS_NOTE = (
+    "В ai-sage/GigaAM-v4 нет файлов ONNX, только веса и код. "
+    "Проверяется istupakov/gigaam-v4-onnx. .py, .pkl и .bin не скачиваются."
+)
+
+# Хвост после репозитория (`/blob/…`, лишний путь) отбрасывается. `?` и `#` срезаются раньше,
+# иначе они становятся частью имени: у шаблона нет отдельного конца репозитория.
 _URL = re.compile(
-    r"^(?:https?://)?(?:www\.)?huggingface\.co/([^/]+)/([^/]+?)(?:\.git)?(?:/tree/([^/]+))?/?$",
+    r"^(?:https?://)?(?:www\.)?huggingface\.co/([^/]+)/([^/]+?)(?:\.git)?(?:/tree/([^/]+))?(?:/.*)?$",
     re.IGNORECASE,
 )
 
@@ -147,7 +175,7 @@ class Body:
 
 
 def parse_url(value: str) -> tuple[str, str]:
-    text = value.strip()
+    text = _clean_url(value)
     match = _URL.match(text)
     if match is None:
         raise ServiceError(
@@ -158,6 +186,19 @@ def parse_url(value: str) -> tuple[str, str]:
     if owner.lower() in {"datasets", "spaces", "docs"}:
         raise ServiceError("invalid_url", "Нужна ссылка на модель, не на датасет и не на Space")
     return f"{owner}/{name}", ref
+
+
+def _clean_url(value: str) -> str:
+    """Первая строка без невидимых символов, кавычек и хвоста `?…` / `#…`.
+
+    Поле в приложении однострочное: вставка из браузера часто несёт перевод строки и текст
+    ниже, на экране видна только ссылка, а разбор видит весь буфер и отказывает.
+    """
+
+    line = re.split(r"\r\n|\r|\n|\u2028|\u2029", value, maxsplit=1)[0]
+    visible = "".join(ch for ch in line if unicodedata.category(ch) not in {"Cf", "Cc"})
+    text = visible.strip().strip("`'\"<>")
+    return text.split("#", 1)[0].split("?", 1)[0].strip()
 
 
 def quantization_of(name: str) -> str | None:
@@ -270,7 +311,12 @@ class Hub:
 
     def inspect(self, url: str, revision: str | None = None, token: str | None = None) -> Inspection:
         repo, ref = parse_url(url)
-        if revision:
+        note = ""
+        if ONNX_ALIASES.get(repo.lower()):
+            repo = ONNX_ALIASES[repo.lower()]
+            ref = ""
+            note = ALIAS_NOTE
+        elif revision:
             ref = revision
         self._online()
         payload = self._json(self._api(repo, ref), self._auth(token))
@@ -292,6 +338,8 @@ class Hub:
             model, title, label, quant, download = found
             message = f"Формат поддерживается: {label}"
             supported = True
+        if note:
+            message = f"{note} {message}"
         return Inspection(
             repo=repo,
             url=f"{HUB}/{repo}",

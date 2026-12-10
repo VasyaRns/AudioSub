@@ -94,6 +94,24 @@ def test_commit_splits_only_at_requested_boundary_and_keeps_the_rest():
     assert len(phrase.samples) == pytest.approx(SAMPLE_RATE, abs=512)
 
 
+def test_open_audio_copies_speech_and_leaves_the_phrase_open():
+    segmenter = Segmenter(loudness_vad)
+    assert segmenter.open_audio() is None
+    assert feed_all(segmenter, pcm(0.1, True)) == []
+    assert segmenter.open_audio() is None
+    assert feed_all(segmenter, pcm(0.3, True)) == []
+    snap = segmenter.open_audio()
+    assert snap is not None
+    _generation, start, audio = snap
+    assert start == pytest.approx(0.0, abs=0.05)
+    assert len(audio) == pytest.approx(0.4 * SAMPLE_RATE, abs=512)
+    audio[0] = -1
+    again = segmenter.open_audio()
+    assert again is not None
+    assert again[2][0] != -1
+    assert feed_all(segmenter, pcm(0.1, True)) == []
+
+
 def test_flush_closes_open_phrase():
     segmenter = Segmenter(loudness_vad)
     assert feed_all(segmenter, pcm(1.0, True)) == []
@@ -135,12 +153,63 @@ def test_server_sends_phrases_as_json():
         task = asyncio.create_task(server.run(0, recognize, lambda: loudness_vad, on_ready=ready.set_result))
         port = await ready
         messages = []
+
+        async def next_matching(predicate) -> dict:
+            async with asyncio.timeout(2):
+                while True:
+                    message = json.loads(await client.recv())
+                    messages.append(message)
+                    if predicate(message):
+                        return message
+
         async with connect(f"ws://127.0.0.1:{port}") as client:
-            speech = pcm(0.5, False) + pcm(1.0, True) + pcm(0.6, False)
-            for frame in frames(speech + speech):
-                await client.send(frame)
+            # Финал прошлой фразы забираем до следующей: иначе он приходит в ожидание гипотезы.
             for _ in range(2):
-                async with asyncio.timeout(5):
+                for frame in frames(pcm(1.0, True)):
+                    await client.send(frame)
+                await next_matching(lambda item: item.get("partial") is True)
+                for frame in frames(pcm(0.6, False)):
+                    await client.send(frame)
+                await next_matching(lambda item: not item.get("partial"))
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return messages
+
+    messages = asyncio.run(scenario())
+    finals = [item for item in messages if not item.get("partial")]
+    partials = [item for item in messages if item.get("partial")]
+    assert [item["id"] for item in finals] == [1, 2]
+    assert all(item["text"].startswith("фраза") for item in finals)
+    assert set(finals[0]) == {"id", "start", "end", "text"}
+    assert finals[0]["start"] < finals[0]["end"] < finals[1]["start"]
+    assert partials
+    assert partials[0]["id"] == 1
+    assert partials[0]["text"].startswith("фраза")
+    assert messages[0]["partial"] is True
+
+
+def test_empty_final_clears_shown_partial():
+    muted = False
+
+    def recognize(samples: np.ndarray) -> str:
+        return "" if muted else "черновик"
+
+    async def scenario() -> list[dict]:
+        nonlocal muted
+        ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(server.run(0, recognize, lambda: loudness_vad, on_ready=ready.set_result))
+        port = await ready
+        messages = []
+        async with connect(f"ws://127.0.0.1:{port}") as client:
+            async with asyncio.timeout(2):
+                for frame in frames(pcm(1.0, True)):
+                    await client.send(frame)
+                messages.append(json.loads(await client.recv()))
+                muted = True
+                for frame in frames(pcm(0.6, False)):
+                    await client.send(frame)
+                while messages[-1]["text"]:
                     messages.append(json.loads(await client.recv()))
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -148,10 +217,9 @@ def test_server_sends_phrases_as_json():
         return messages
 
     messages = asyncio.run(scenario())
-    assert [m["id"] for m in messages] == [1, 2]
-    assert [m["text"] for m in messages] == ["фраза 1", "фраза 2"]
-    assert set(messages[0]) == {"id", "start", "end", "text"}
-    assert messages[0]["start"] < messages[0]["end"] < messages[1]["start"]
+    assert messages[0]["partial"] is True
+    assert messages[0]["text"] == "черновик"
+    assert messages[-1] == {**messages[-1], "id": 1, "text": "", "partial": True}
 
 
 def test_server_closes_phrase_when_client_goes_quiet():
@@ -233,7 +301,11 @@ def test_long_phrase_splits_on_words_and_stop_keeps_the_tail():
             for frame in frames(pcm(3.3, True)):
                 await client.send(frame)
             async with asyncio.timeout(5):
-                messages.append(json.loads(await client.recv()))
+                while True:
+                    message = json.loads(await client.recv())
+                    messages.append(message)
+                    if not message.get("partial"):
+                        break
             await client.send(server.END_MESSAGE)
             async with asyncio.timeout(5):
                 async for message in client:
@@ -244,7 +316,7 @@ def test_long_phrase_splits_on_words_and_stop_keeps_the_tail():
         return messages
 
     messages = asyncio.run(scenario())
-    texts = [message["text"] for message in messages]
+    texts = [message["text"] for message in messages if not message.get("partial")]
     assert len(texts) >= 2
     assert all("обрыв" not in text for text in texts[:-1])
     assert "обрыв" in texts[-1]

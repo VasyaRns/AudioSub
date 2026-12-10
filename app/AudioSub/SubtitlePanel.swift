@@ -12,6 +12,8 @@ final class SubtitlePanel {
     private let background: DragView
     private let label: NSTextField
     private var phrases: [String] = []
+    /// Текст ещё не закрытой фразы. Не копится: следующая гипотеза заменяет эту строку.
+    private var draft: String?
     private var showingStatus = false
     private var fontSize: CGFloat = 22
     private var lineLimit = 2
@@ -52,6 +54,7 @@ final class SubtitlePanel {
 
     func show() {
         phrases = []
+        draft = nil
         showingStatus = true
         render()
         panel.orderFrontRegardless()
@@ -60,13 +63,21 @@ final class SubtitlePanel {
     func hide() {
         panel.orderOut(nil)
         phrases = []
+        draft = nil
         showingStatus = false
     }
 
     func append(_ text: String) {
         showingStatus = false
+        draft = nil
         phrases.append(text)
         trimLines()
+        render()
+    }
+
+    func showPartial(_ text: String) {
+        showingStatus = false
+        draft = text.isEmpty ? nil : text
         render()
     }
 
@@ -89,9 +100,15 @@ final class SubtitlePanel {
     }
 
     private func render() {
-        let status = showingStatus && phrases.isEmpty ? "Слушаю…" : nil
+        let status = showingStatus && phrases.isEmpty && draft == nil ? "Слушаю…" : nil
         let textWidth = Self.width - Self.inset * 2
         var shown = phrases
+        if let draft, !draft.isEmpty {
+            shown.append(draft)
+        }
+        if shown.count > lineLimit {
+            shown = Array(shown.suffix(lineLimit))
+        }
         var text = attributed(shown, status: status)
         // Новая фраза важнее старой: если обе не влезают, старая уходит.
         while shown.count > 1, height(of: text, width: textWidth) > Self.maxHeight - Self.inset * 2 {

@@ -243,6 +243,8 @@ struct ModelsPage: View {
                         Text(item.name ?? item.id)
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(Palette.text)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                         HStack(spacing: 6) {
                             if let language = spoken(item.language) {
                                 Chip(text: language)

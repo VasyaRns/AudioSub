@@ -468,7 +468,9 @@ final class SubtitlePanel {
     }
 
     private func render() {
-        let width = pixelWidth()
+        // Без сохранённого кадра окно с `defer` ещё не на экране: `panel.screen` пуст.
+        let placed = placeAtBottom ? screenUnderMouse() : nil
+        let width = pixelWidth(preferred: placed)
         let text = displayText()
         let status = showingStatus && text.isEmpty ? "Слушаю…" : nil
         overlay.update(
@@ -480,7 +482,7 @@ final class SubtitlePanel {
         let height = overlay.fittingHeight
         var frame = panel.frame
         if placeAtBottom {
-            if let screen = (panel.screen ?? NSScreen.main)?.visibleFrame {
+            if let screen = placed?.visibleFrame {
                 frame.origin = NSPoint(x: screen.midX - width / 2, y: screen.minY + 80)
             }
             placeAtBottom = false
@@ -505,10 +507,19 @@ final class SubtitlePanel {
         return parts.joined(separator: "\n")
     }
 
-    private func pixelWidth() -> CGFloat {
-        let screen = panel.screen ?? NSScreen.main
+    private func pixelWidth(preferred: NSScreen? = nil) -> CGFloat {
+        let screen = preferred ?? panel.screen ?? NSScreen.main
         let full = screen?.frame.width ?? 1440
         return max(160, (full * CGFloat(style.widthPercent) / 100).rounded())
+    }
+
+    /// `NSScreen.main` — экран ключевого окна или меню-бара, не экран под курсором.
+    private func screenUnderMouse() -> NSScreen? {
+        let point = NSEvent.mouseLocation
+        if let screen = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) }) {
+            return screen
+        }
+        return NSScreen.main
     }
 }
 

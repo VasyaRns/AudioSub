@@ -983,6 +983,12 @@ private struct PanelView: View {
                 .foregroundStyle(Palette.text)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
+            if model.isRecording, model.droppedSeconds >= 0.05 {
+                Text("Пропущено \(formatDropped(model.droppedSeconds)) с звука: распознавание не успевает")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if case .failed(_, true) = model.phase, !model.isRecording {
                 Button {
                     model.openSettings()
@@ -1063,7 +1069,7 @@ private struct PanelView: View {
             .menuStyle(.button)
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
-            .fixedSize()
+            .fixedSize(horizontal: false, vertical: true)
             .allowsHitTesting(!model.isBusy)
             .opacity(model.isBusy && !model.isRecording ? 0.45 : 1)
         }
@@ -1075,6 +1081,7 @@ private struct PanelView: View {
                 .font(.system(size: 13.5))
                 .foregroundStyle(Palette.text)
                 .lineLimit(1)
+                .truncationMode(.middle)
             Image(systemName: "chevron.down")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Palette.secondary)
@@ -1166,6 +1173,10 @@ private struct PanelView: View {
     }
 
     private static let meterIdle = Color(red: 0x4A / 255, green: 0x4A / 255, blue: 0x52 / 255)
+
+    private func formatDropped(_ seconds: TimeInterval) -> String {
+        String(format: "%.1f", seconds).replacingOccurrences(of: ".", with: ",")
+    }
 
     private func clock(_ now: Date) -> String {
         guard model.isRecording, let started = model.recordingStarted else { return "—" }

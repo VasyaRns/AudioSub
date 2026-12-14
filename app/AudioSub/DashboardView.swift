@@ -10,7 +10,7 @@ enum Palette {
     static let selected = Color(red: 0x3A / 255, green: 0x3A / 255, blue: 0x41 / 255)
     static let text = Color(red: 0xF2 / 255, green: 0xF2 / 255, blue: 0xF5 / 255)
     static let secondary = Color(red: 0xA1 / 255, green: 0xA1 / 255, blue: 0xAA / 255)
-    static let tertiary = Color(red: 0x71 / 255, green: 0x71 / 255, blue: 0x7A / 255)
+    static let tertiary = Color(red: 0x91 / 255, green: 0x91 / 255, blue: 0x91 / 255)
     static let accent = Color(red: 0x0A / 255, green: 0x84 / 255, blue: 1)
     static let bar = Color(red: 0x2B / 255, green: 0x5C / 255, blue: 0x9E / 255)
     static let ok = Color(red: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255)

@@ -560,6 +560,7 @@ private struct MenuField<T: Hashable>: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Palette.text)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(Palette.secondary)
@@ -572,7 +573,7 @@ private struct MenuField<T: Hashable>: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

@@ -437,7 +437,25 @@ struct HistoryList: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .onMoveCommand { direction in
+                moveSelection(direction, in: groups.flatMap(\.rows))
+            }
         }
+    }
+
+    private func moveSelection(_ direction: MoveCommandDirection, in rows: [HistoryRow]) {
+        guard !rows.isEmpty else { return }
+        let index = rows.firstIndex { $0.session.id == store.selectedID }
+        let next: Int
+        switch direction {
+        case .up:
+            next = max(0, (index ?? rows.count) - 1)
+        case .down:
+            next = min(rows.count - 1, (index ?? -1) + 1)
+        default:
+            return
+        }
+        store.select(rows[next].session.id)
     }
 
     private var emptyTitle: String {
@@ -495,7 +513,7 @@ struct HistoryList: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
         .contextMenu {
             Button("Переименовать") { store.rename(row.session) }
                 .disabled(row.session.active)
@@ -654,9 +672,10 @@ struct HistoryReader: View {
                                 .foregroundStyle(Palette.text)
                                 .padding(.horizontal, 12)
                                 .frame(minHeight: 28)
+                                .contentShape(Capsule())
                                 .background(Palette.field, in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableButtonStyle())
                         .padding(.bottom, 8)
                     }
                 }

@@ -957,7 +957,7 @@ private struct PanelView: View {
                 .contentShape(Rectangle())
                 .background(model.isRecording ? Palette.stop : Palette.accent, in: RoundedRectangle(cornerRadius: 8))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
         .disabled(model.phase == .stopping || (model.isBusy && !model.canStop))
     }
 
@@ -993,7 +993,7 @@ private struct PanelView: View {
                         .frame(minHeight: 28, alignment: .leading)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
             }
             if case .installing(let progress) = model.phase {
                 ProgressView(value: progress.fraction)
@@ -1016,7 +1016,7 @@ private struct PanelView: View {
                         .frame(minHeight: 28, alignment: .leading)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
                 .disabled(model.isInstalling)
                 .opacity(model.isInstalling ? 0.45 : 1)
             }
@@ -1101,7 +1101,7 @@ private struct PanelView: View {
                 .contentShape(Rectangle())
                 .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             iconButton("folder", label: "Открыть папку") {
                 model.openFolder()
             }
@@ -1120,7 +1120,7 @@ private struct PanelView: View {
                 .contentShape(Rectangle())
                 .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
         .accessibilityLabel(label)
     }
 

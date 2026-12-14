@@ -18,6 +18,16 @@ enum Palette {
     static let border = Color(red: 0x3C / 255, green: 0x3C / 255, blue: 0x43 / 255)
 }
 
+/// Как `.plain`, но с откликом нажатия. Выключенная кнопка тускнеет до 0.5, как у `.plain`.
+struct PressableButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.5)
+    }
+}
+
 enum AppSection: String, CaseIterable, Identifiable {
     case dashboard, history, models, settings
 
@@ -134,7 +144,7 @@ struct MainWindow: View {
                     .contentShape(Rectangle())
                     .background(selected ? Palette.selected : Color.clear, in: RoundedRectangle(cornerRadius: 7))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
             }
 
             Spacer(minLength: 0)
@@ -144,6 +154,22 @@ struct MainWindow: View {
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.sidebar)
+        .onMoveCommand { direction in
+            moveSection(direction)
+        }
+    }
+
+    private func moveSection(_ direction: MoveCommandDirection) {
+        let all = AppSection.allCases
+        guard let index = all.firstIndex(of: section) else { return }
+        switch direction {
+        case .up where index > all.startIndex:
+            section = all[index - 1]
+        case .down where index < all.endIndex - 1:
+            section = all[index + 1]
+        default:
+            break
+        }
     }
 
     private var serviceCard: some View {
@@ -310,7 +336,7 @@ private struct DashboardPage: View {
                         .contentShape(Rectangle())
                         .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableButtonStyle())
                     .disabled(model.isInstalling)
                 }
                 Button {
@@ -330,7 +356,7 @@ private struct DashboardPage: View {
                         .contentShape(Rectangle())
                         .background(recording ? Palette.stop : Palette.accent, in: RoundedRectangle(cornerRadius: 8))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
                 .disabled(model.phase == .stopping || (model.isBusy && !model.canStop))
             }
         }

@@ -10,6 +10,9 @@ struct SettingsPage: View {
     @State private var appsOpen = false
     @State private var recordingHotKey = false
     @State private var hotKeyHover = false
+    @FocusState private var hotKeyFieldFocused: Bool
+    @FocusState private var hotKeyClearFocused: Bool
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var token = HuggingFaceToken.read()
     @State private var tokenNote = ""
 
@@ -261,6 +264,7 @@ struct SettingsPage: View {
             }
             .buttonStyle(FieldButtonStyle())
             .help("Нажмите и введите новое сочетание")
+            .focused($hotKeyFieldFocused)
             .overlay {
                 if recordingHotKey {
                     KeyCapture { event in
@@ -282,11 +286,18 @@ struct SettingsPage: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(Palette.secondary)
                 .help("Убрать сочетание")
-                .opacity(hotKeyHover ? 1 : 0)
-                .allowsHitTesting(hotKeyHover)
+                .accessibilityLabel("Сбросить горячую клавишу")
+                .focused($hotKeyClearFocused)
+                .opacity(showsHotKeyClear ? 1 : 0)
+                .allowsHitTesting(showsHotKeyClear)
             }
         }
         .onHover { hotKeyHover = $0 }
+    }
+
+    // Курсор VoiceOver не наводит мышь и может не переносить фокус, поэтому при VoiceOver крестик виден всегда.
+    private var showsHotKeyClear: Bool {
+        hotKeyHover || hotKeyFieldFocused || hotKeyClearFocused || voiceOver
     }
 
     private var sensitivity: Binding<Double> {
@@ -668,7 +679,8 @@ private struct GlossarySheet: View {
                                     .frame(width: 28, height: 28)
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressableButtonStyle())
+                            .accessibilityLabel("Удалить правило")
                         }
                     }
                 }

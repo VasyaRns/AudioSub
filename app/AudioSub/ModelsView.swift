@@ -268,7 +268,7 @@ struct ModelsPage: View {
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .disabled(item.active || model.isBusy)
             HStack(spacing: 8) {
                 if item.update == true {

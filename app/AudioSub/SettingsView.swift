@@ -17,29 +17,33 @@ struct SettingsPage: View {
     @State private var tokenNote = ""
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                Text("Настройки")
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(Palette.text)
-                if !settings.saveError.isEmpty {
-                    Text(settings.saveError)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.stop)
-                }
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    Text("Настройки")
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundStyle(Palette.text)
+                    if !settings.saveError.isEmpty {
+                        Text(settings.saveError)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.stop)
+                    }
 
-                group("Запись") { recording }
-                group("Распознавание") { recognition }
-                group("Файлы") { files }
-                group("Субтитры на экране") { overlay }
-                group("Приватность и запуск") { privacy }
+                    group("Запись") { recording }
+                    group("Распознавание") { recognition }
+                    group("Файлы") { files }
+                    group("Субтитры на экране") { overlay }
+                    group("Приватность и запуск") { privacy }
+                }
+                .padding(.horizontal, 28)
+                .padding(.top, 28)
+                .padding(.bottom, 32)
+                .frame(maxWidth: 860, alignment: .leading)
+                // Ровно ширина панели, не .infinity: иначе документ шире окна и после прокрутки пусто.
+                .frame(width: proxy.size.width, alignment: .leading)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 28)
-            .padding(.bottom, 32)
-            .frame(maxWidth: 860, alignment: .leading)
+            .scrollContentBackground(.hidden)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
             if !ScreenCaptureAudioSource.supportsApplicationFilter, settings.value.audioSource != "system" {
                 settings.update { $0.audioSource = "system" }

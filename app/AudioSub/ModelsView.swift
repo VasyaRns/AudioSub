@@ -50,23 +50,27 @@ struct ModelsPage: View {
     @State private var downloadTask: Task<Void, Never>?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                header
-                addCard
-                installed
-                actions
-                if !notice.isEmpty {
-                    Text(notice)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    header
+                    addCard
+                    installed
+                    actions
+                    if !notice.isEmpty {
+                        Text(notice)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .padding(32)
+                .frame(maxWidth: 860, alignment: .leading)
+                // Ровно ширина панели, не .infinity: иначе документ шире окна и после прокрутки пусто.
+                .frame(width: proxy.size.width, alignment: .leading)
             }
-            .padding(32)
-            .frame(maxWidth: 860, alignment: .leading)
+            .scrollContentBackground(.hidden)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { await model.refresh() }
         .onChange(of: link) { _, _ in
             // Ошибка прошлой проверки не должна висеть на уже исправленной строке.

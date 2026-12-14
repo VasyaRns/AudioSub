@@ -27,9 +27,9 @@
 | menu-model-clips | Меню-бар, выбор модели; Настройки; Модели | Длинное имя модели не сокращается многоточием и уезжает за край панели 320 pt | Добавить модель с длинным именем, открыть панель | `.fixedSize()` `app/AudioSubApp.swift:1004` при `.frame(width: 320)` `:863` и `clipShape` `:869`. То же `MenuField` `app/SettingsView.swift:564`. Имя в списке моделей без `lineLimit` `app/ModelsView.swift:243` | minor — исправлено |
 | overlay-main-screen | Окно субтитров | Первый показ без сохранённого положения — на экране меню-бара, а не на текущем | Удалить `NSWindow Frame SubtitlePanel` из defaults, работать на втором мониторе, начать запись (по коду) | `panel` с `defer: true` `app/SubtitlePanel.swift:400–405`; `(panel.screen ?? NSScreen.main)` `:483` | minor — исправлено |
 | dropped-seconds-hidden | Меню-бар, дашборд | Выброшенный при перегрузке звук считается, но нигде не показывается | Перегрузить сервис: пользователь не узнаёт о потерянных секундах | `droppedSeconds` `app/AudioSubApp.swift:35`, `:487`; ни одна вью не читает. README `:136` это подтверждает | minor — исправлено |
-| readme-pause-400 | README | «Пауза 400 мс закрывает фразу». В коде 250 мс | Сравнить README `:311` с кодом | `PAUSE_MS = 250` `service/server.py:34`, `"pause_ms": 250` `service/settings.py:35`. Дефолт `Segmenter(pause_ms=400)` `service/vad.py:121` живой путь не использует | minor |
-| readme-list-width | README | «список ровно 300 pt». В коде 276 | Сравнить README `:112` с кодом | `.frame(width: 276)` `app/DashboardView.swift:179` | minor |
-| readme-empty-text | README | «Пустой текст не отправляется». Пустая гипотеза отправляется, чтобы стереть черновик | Сравнить README `:317` с кодом | `service/server.py:470–478` | minor |
+| readme-pause-400 | README | «Пауза 400 мс закрывает фразу». В коде 250 мс | Сравнить README `:311` с кодом | `PAUSE_MS = 250` `service/server.py:34`, `"pause_ms": 250` `service/settings.py:35`. Дефолт `Segmenter(pause_ms=400)` `service/vad.py:121` живой путь не использует | minor — исправлено |
+| readme-list-width | README | «список ровно 300 pt». В коде 276 | Сравнить README `:112` с кодом | `.frame(width: 276)` `app/DashboardView.swift:179` | minor — исправлено |
+| readme-empty-text | README | «Пустой текст не отправляется». Пустая гипотеза отправляется, чтобы стереть черновик | Сравнить README `:317` с кодом | `service/server.py:470–478` | minor — исправлено |
 
 ## Настройки
 

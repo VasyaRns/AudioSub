@@ -368,7 +368,7 @@ class Journal:
                     continue
                 if until is not None and day > until.isoformat():
                     continue
-                result.append(_session_dict(row, row[0] in self._active))
+                result.append(_session_dict(row, self._writing(row[0])))
             return result
 
         return self._with(run)
@@ -403,7 +403,7 @@ class Journal:
                     (session_id,),
                 )
             ]
-            return {"session": _session_dict(row, session_id in self._active), "phrases": phrases}
+            return {"session": _session_dict(row, self._writing(session_id)), "phrases": phrases}
 
         return self._with(run)
 
@@ -556,6 +556,10 @@ class Journal:
             return
         self.folder = self._next_folder
         self._next_folder = None
+
+    def _writing(self, session_id: str) -> bool:
+        # Отложенная запись той же минуты допишет в уже лежащий файл: трогать его так же нельзя.
+        return session_id in self._active or session_id in self._deferred
 
     def _existing_path(self, session_id: str) -> Path | None:
         known = self._paths.get(session_id)

@@ -27,7 +27,10 @@ final class HistoryStore: ObservableObject {
     @Published var catalog: [ServiceSession] = []
     @Published var hits: [SearchHit]?
     @Published var details: [String: ServiceSessionDetail] = [:]
-    @Published var rawText = ""
+    @Published var detailErrors: [String: String] = [:]
+    /// `nil` — markdown ещё не пришёл. Пустая строка — файл действительно пустой (SRT без фраз).
+    @Published var rawText: String?
+    @Published var rawError: String?
     @Published var searchFailed = false
     @Published var listFailed = false
     @Published var selectedID: String?
@@ -89,7 +92,14 @@ final class HistoryStore: ObservableObject {
     var loadingMatches: Bool {
         guard searching else { return false }
         let allowed = Set((hits ?? []).map(\.sessionId))
-        return catalog.contains { allowed.contains($0.id) && details[$0.id] == nil }
+        return catalog.contains { allowed.contains($0.id) && details[$0.id] == nil && detailErrors[$0.id] == nil }
+    }
+
+    /// Показать нечего, потому что детали найденных сессий не загрузились.
+    var matchesFailed: Bool {
+        guard searching, !loadingMatches, rows().isEmpty else { return false }
+        let allowed = Set((hits ?? []).map(\.sessionId))
+        return catalog.contains { allowed.contains($0.id) && details[$0.id] == nil && detailErrors[$0.id] != nil }
     }
 
     func selectedDetail() -> ServiceSessionDetail? {
@@ -137,14 +147,18 @@ final class HistoryStore: ObservableObject {
         filter = .all
         selectedID = id
         matchIndex = 0
-        rawText = ""
+        rawText = nil
+        rawError = nil
+        detailErrors[id] = nil
     }
 
     func select(_ id: String) {
         guard selectedID != id else { return }
         selectedID = id
         matchIndex = 0
-        rawText = ""
+        rawText = nil
+        rawError = nil
+        detailErrors[id] = nil
         Task { await refreshSelection() }
     }
 
@@ -214,7 +228,7 @@ final class HistoryStore: ObservableObject {
             detail.session.name = name
             details[session.id] = detail
         }
-        rawText = ""
+        rawText = nil
         Task { await reload() }
     }
 
@@ -231,14 +245,15 @@ final class HistoryStore: ObservableObject {
         details[session.id] = nil
         if selectedID == session.id {
             selectedID = catalog.first?.id
-            rawText = ""
+            rawText = nil
+            rawError = nil
             matchIndex = 0
         }
         Task { await reload() }
     }
 
     func markdown(for id: String) async -> String? {
-        if selectedID == id, !rawText.isEmpty { return rawText }
+        if selectedID == id, let rawText { return rawText }
         guard let api = api() else { return nil }
         return try? await api.raw(id)
     }
@@ -254,8 +269,14 @@ final class HistoryStore: ObservableObject {
         reloadToken += 1
         let token = reloadToken
         guard let api = api(), let id = selectedID else { return }
-        if let detail = try? await api.session(id), token == reloadToken {
-            details[id] = detail
+        do {
+            let detail = try await api.session(id)
+            if token == reloadToken {
+                details[id] = detail
+                detailErrors[id] = nil
+            }
+        } catch {
+            if token == reloadToken { detailErrors[id] = error.localizedDescription }
         }
         await loadRaw(token: token, api: api)
     }
@@ -263,17 +284,28 @@ final class HistoryStore: ObservableObject {
     private func refreshDetails(token: Int, api: ServiceAPI) async {
         for id in detailIDs() {
             guard token == reloadToken else { return }
-            if let detail = try? await api.session(id) {
-                details[id] = detail
+            do {
+                details[id] = try await api.session(id)
+                detailErrors[id] = nil
+            } catch {
+                detailErrors[id] = error.localizedDescription
             }
         }
     }
 
     private func loadRaw(token: Int, api: ServiceAPI) async {
         guard mode == .raw, let id = selectedID else { return }
-        guard let text = try? await api.raw(id) else { return }
+        let text: String
+        do {
+            text = try await api.raw(id)
+        } catch {
+            guard token == reloadToken, selectedID == id else { return }
+            rawError = error.localizedDescription
+            return
+        }
         guard token == reloadToken, selectedID == id else { return }
         rawText = text
+        rawError = nil
     }
 
     private func detailIDs() -> [String] {
@@ -340,7 +372,7 @@ struct HistoryList: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Palette.stop)
                     .padding(.horizontal, 2)
-            } else if store.searching, !store.loadingMatches {
+            } else if store.searching, !store.loadingMatches, !store.matchesFailed {
                 Text(HistoryFormat.matchSummary(matches: store.matchTotal, sessions: store.rows().count))
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.tertiary)
@@ -410,6 +442,7 @@ struct HistoryList: View {
 
     private var emptyTitle: String {
         if store.listFailed { return "Сервис недоступен" }
+        if store.matchesFailed { return "Поиск недоступен" }
         if store.searching { return "Ничего не найдено" }
         return "Записей пока нет"
     }
@@ -482,15 +515,20 @@ struct HistoryReader: View {
         Group {
             if let detail = store.selectedDetail() {
                 reader(detail)
-            } else if store.selectedID != nil {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if store.listFailed {
                 ContentUnavailableView(
                     "Сервис недоступен",
                     systemImage: "bolt.horizontal.circle",
                     description: Text("История появится, когда сервис снова заработает."))
+            } else if let id = store.selectedID, let message = store.detailErrors[id] {
+                ContentUnavailableView(
+                    "Не удалось прочитать запись",
+                    systemImage: "bolt.horizontal.circle",
+                    description: Text(message))
+            } else if store.selectedID != nil {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView(
                     store.catalog.isEmpty ? "Записей пока нет" : "Выберите запись",
@@ -514,11 +552,11 @@ struct HistoryReader: View {
             id: detail.session.id,
             startedAt: detail.session.startedAt)
         let query = store.searching ? store.committedQuery : ""
-        let textReady = store.mode == .feed || !store.rawText.isEmpty
+        let textReady = store.mode == .feed || store.rawText != nil
         let hypothesis = detail.session.active ? livePartial.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         let draft = TranscriptDocument.make(
             detail: detail,
-            raw: store.rawText,
+            raw: store.rawText ?? "",
             mode: store.mode,
             paragraphs: store.paragraphs,
             draft: hypothesis,
@@ -532,7 +570,7 @@ struct HistoryReader: View {
             ? draft
             : TranscriptDocument.make(
                 detail: detail,
-                raw: store.rawText,
+                raw: store.rawText ?? "",
                 mode: store.mode,
                 paragraphs: store.paragraphs,
                 draft: hypothesis,
@@ -585,7 +623,12 @@ struct HistoryReader: View {
             if store.searching {
                 matchBar(count: count, index: index)
             }
-            if store.mode == .raw && store.rawText.isEmpty {
+            if store.mode == .raw, store.rawText == nil, let message = store.rawError {
+                ContentUnavailableView(
+                    "Не удалось прочитать запись",
+                    systemImage: "bolt.horizontal.circle",
+                    description: Text(message))
+            } else if store.mode == .raw && store.rawText == nil {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if detail.phrases.isEmpty && store.mode == .feed && hypothesis.isEmpty {

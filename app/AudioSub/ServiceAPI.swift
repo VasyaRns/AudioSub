@@ -292,7 +292,7 @@ struct ServiceAPI {
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            throw ServiceFailure(message: "Сервис ответил \(status)")
+            throw failure(data, status: status)
         }
         return data
     }

@@ -131,6 +131,29 @@ def test_delete_and_rename_without_restart(tmp_path):
         assert client.get("/search", params={"q": "приложе"}).json() == []
 
 
+def test_deferred_session_of_same_minute_is_active(tmp_path):
+    folder, database = paths(tmp_path)
+    journal = Journal(folder, database, None)
+    moment = datetime(2026, 12, 10, 10, 52)
+    session_id = journal.begin_session(moment)
+    journal.append_phrase(session_id, 1.0, 2.0, "первая запись", 100)
+    journal.end_session(session_id)
+    assert journal.sessions()[0]["active"] is False
+
+    deferred = journal.begin_session(moment, defer=True)
+    assert deferred == session_id
+    assert [item["active"] for item in journal.sessions()] == [True]
+    assert journal.session(session_id)["session"]["active"] is True
+
+    live = journal.begin_session(datetime(2026, 12, 10, 11, 0))
+    flags = {item["id"]: item["active"] for item in journal.sessions()}
+    assert flags == {session_id: True, live: True}
+
+    journal.end_session(deferred)
+    journal.end_session(live)
+    assert [item["active"] for item in journal.sessions()] == [False, False]
+
+
 def test_rebuild_drops_subsecond_fields(tmp_path):
     folder, database = paths(tmp_path)
     journal = Journal(folder, database, "gigaam-v3-e2e-ctc")

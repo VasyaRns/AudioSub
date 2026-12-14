@@ -287,11 +287,32 @@ private struct DashboardPage: View {
                 Text(heroCaption)
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.tertiary)
-                    .lineLimit(1)
+                    .lineLimit(failure == nil ? 1 : 3)
             }
             Spacer(minLength: 16)
             HStack(spacing: 20) {
                 meter
+                if model.offersInstall || model.isInstalling {
+                    Button {
+                        Task { await model.install() }
+                    } label: {
+                        Group {
+                            if model.isInstalling {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text("Установить")
+                            }
+                        }
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Palette.text)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
+                        .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.isInstalling)
+                }
                 Button {
                     Task {
                         if model.canStop {
@@ -403,7 +424,7 @@ private struct DashboardPage: View {
             CheckRow(ok: screenAllowed, title: "Разрешение на запись звука", value: screenAllowed ? "ОК" : "Нет")
             CheckRow(ok: health?.audio == true, title: "Звук приходит", value: soundValue)
             CheckRow(ok: health?.modelLoaded == true, title: "Модель загружена", value: health?.modelId ?? "нет")
-            CheckRow(ok: health != nil, title: "Место на диске", value: health.map { formatBytes($0.diskFreeBytes) } ?? "—")
+            CheckRow(ok: (health?.diskFreeBytes ?? 0) >= Self.minFreeDiskBytes, title: "Место на диске", value: health.map { formatBytes($0.diskFreeBytes) } ?? "—")
             Spacer(minLength: 0)
         }
         .padding(18)
@@ -411,7 +432,15 @@ private struct DashboardPage: View {
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
     }
 
+    /// Десятичные байты, как в `formatBytes`: порог совпадает с подписью «500 МБ».
+    private static let minFreeDiskBytes = 500_000_000
+
     private var recording: Bool { model.isRecording }
+
+    private var failure: String? {
+        if case .failed(let message, _) = model.phase { return message }
+        return nil
+    }
 
     private var statusTitle: String {
         switch model.phase {
@@ -419,11 +448,17 @@ private struct DashboardPage: View {
         case .startingLive: "Запуск"
         case .restarting: "Перезапуск"
         case .stopping: "Остановка"
+        case .installing: "Установка"
+        case .failed: "Ошибка"
         default: "Остановлено"
         }
     }
 
     private var heroCaption: String {
+        if let failure { return failure }
+        if case .installing(let progress) = model.phase {
+            return progress.detail.isEmpty ? progress.title : "\(progress.title) · \(progress.detail)"
+        }
         let id = health?.modelId ?? model.selectedID
         let known = model.models.first { $0.id == id }
         let modelName = id.isEmpty ? "модель не выбрана" : (known?.displayName ?? ModelInfo.title(id: id))

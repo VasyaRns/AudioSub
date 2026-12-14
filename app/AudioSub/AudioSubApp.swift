@@ -196,6 +196,17 @@ final class CaptureModel: ObservableObject {
         return false
     }
 
+    /// Кнопка «Установить» видна только при ошибке, которую чинит установщик: макет в покое её не показывает.
+    var offersInstall: Bool {
+        guard case .failed(let message, _) = phase else { return false }
+        return needsInstall || canRepairModel || message.contains("«Установить»")
+    }
+
+    var isInstalling: Bool {
+        if case .installing = phase { return true }
+        return false
+    }
+
     func activate(_ id: String) async {
         guard !id.isEmpty else { return }
         let service = serviceLocation()
@@ -958,6 +969,31 @@ private struct PanelView: View {
                 }
                 .buttonStyle(.plain)
             }
+            if case .installing(let progress) = model.phase {
+                ProgressView(value: progress.fraction)
+                    .progressViewStyle(.linear)
+                    .tint(Palette.accent)
+                if !progress.detail.isEmpty {
+                    Text(progress.detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.tertiary)
+                        .lineLimit(1)
+                }
+            }
+            if model.offersInstall || model.isInstalling {
+                Button {
+                    Task { await model.install() }
+                } label: {
+                    Text("Установить")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Palette.accent)
+                        .frame(minHeight: 28, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(model.isInstalling)
+                .opacity(model.isInstalling ? 0.45 : 1)
+            }
         }
         .padding([.horizontal, .top], 12)
         .padding(.bottom, 14)
@@ -1082,6 +1118,7 @@ private struct PanelView: View {
     private var cardTitle: String {
         if model.isRecording { return "Сейчас" }
         if case .failed = model.phase { return "Ошибка" }
+        if model.isInstalling { return "Установка" }
         return "Последняя сессия"
     }
 
@@ -1091,6 +1128,9 @@ private struct PanelView: View {
         }
         if case .failed(let message, _) = model.phase {
             return message
+        }
+        if case .installing(let progress) = model.phase {
+            return progress.title
         }
         guard let session = model.lastSession else { return "Записей пока нет" }
         let time = HistoryFormat.clock(session.startedAt, seconds: false)

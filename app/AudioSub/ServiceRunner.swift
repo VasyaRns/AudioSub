@@ -82,6 +82,48 @@ extension ModelInfo {
     }
 }
 
+/// Строка `BUILD` из исходников, которые подхватит следующий запуск. Уже живой процесс её не перечитывает.
+enum ServiceBuild {
+    static func expected(at service: ServiceLocation) -> String? {
+        guard let text = buildSource(at: service) else { return nil }
+        for line in text.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("BUILD") else { continue }
+            guard let open = trimmed.firstIndex(of: "\"") else { continue }
+            let rest = trimmed[trimmed.index(after: open)...]
+            guard let close = rest.firstIndex(of: "\"") else { continue }
+            let value = String(rest[..<close])
+            return value.isEmpty ? nil : value
+        }
+        return nil
+    }
+
+    /// В разработке файл лежит в `src/`. Установленный пакет скопирован в site-packages, исходников рядом нет.
+    private static func buildSource(at service: ServiceLocation) -> String? {
+        let dev = service.workingDirectory.appendingPathComponent("src/service/build_id.py")
+        if let text = try? String(contentsOf: dev, encoding: .utf8) {
+            return text
+        }
+        // bin/python — симлинк наружу venv. Каталог берём по пути ссылки, не по её цели.
+        let lib = service.python
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("lib", isDirectory: true)
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: lib.path) else {
+            return nil
+        }
+        for name in names where name.hasPrefix("python3.") {
+            let file = lib
+                .appendingPathComponent(name, isDirectory: true)
+                .appendingPathComponent("site-packages/service/build_id.py")
+            if let text = try? String(contentsOf: file, encoding: .utf8) {
+                return text
+            }
+        }
+        return nil
+    }
+}
+
 enum ServiceRunner {
     static func list(service: ServiceLocation) async throws -> ModelList {
         let data = try await execute(service: service, arguments: ["models", "list"])

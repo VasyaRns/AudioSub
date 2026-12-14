@@ -6,6 +6,10 @@ from service.errors import ServiceError
 from service.words import TimedText, words_from_tokens
 
 DEFAULT_PROVIDERS = ["CPUExecutionProvider"]
+# Окно 8 с и шаг 500 мс. Сравнение 2/3/4/6 потоков и spin 0/1000 мкс — в docs/PERF.md.
+# Минимум CPU при выполненной свежести: 2 потока, spin выключен. VAD этот модуль не трогает.
+ASR_INTRA_OP_THREADS = 2
+ASR_SPIN_US = 0
 
 
 @dataclass(frozen=True)
@@ -98,15 +102,24 @@ def _load_model(entry):
     providers = options.get("providers") or list(DEFAULT_PROVIDERS)
     if isinstance(providers, str) or not all(isinstance(item, str) for item in providers):
         raise ServiceError("invalid_registry", f"options.providers у {entry.id} должен быть списком строк")
+    from service.gate import GATE
+    from service.ort import cpu_session_options
+
     try:
-        return onnx_asr.load_model(
+        model = onnx_asr.load_model(
             model_name,
             entry.resolved_path(),
             quantization=options.get("quantization"),
             providers=list(providers),
+            sess_options=cpu_session_options(
+                intra_op_threads=ASR_INTRA_OP_THREADS,
+                spin_us=ASR_SPIN_US,
+            ),
         )
     except ModelLoadingError as error:
         raise ServiceError("model_load_failed", str(error)) from error
     except Exception as error:
         # Испорченные веса или словарь падают внутри onnx-asr и onnxruntime произвольными исключениями.
         raise ServiceError("model_load_failed", f"{type(error).__name__}: {error}") from error
+    GATE.bind(model)
+    return model

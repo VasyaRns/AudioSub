@@ -69,6 +69,63 @@ private func run() {
     check(srt == "1\n00:00:00,120 --> 00:00:03,480\nтекст фразы\n", "srt cue \(srt)")
     check(HistoryFormat.matchSummary(matches: 3, sessions: 2) == "3 совпадения в 2 сессиях", HistoryFormat.matchSummary(matches: 3, sessions: 2))
     check(HistoryFormat.matchSummary(matches: 1, sessions: 1) == "1 совпадение в 1 сессии", HistoryFormat.matchSummary(matches: 1, sessions: 1))
+    check(HistoryFormat.matchSummary(matches: 21, sessions: 21) == "21 совпадение в 21 сессии", HistoryFormat.matchSummary(matches: 21, sessions: 21))
+    check(HistoryFormat.matchSummary(matches: 11, sessions: 11) == "11 совпадений в 11 сессиях", HistoryFormat.matchSummary(matches: 11, sessions: 11))
+    check(HistoryFormat.forSessions(1) == "за 1 сессию", HistoryFormat.forSessions(1))
+    check(HistoryFormat.forSessions(2) == "за 2 сессии", HistoryFormat.forSessions(2))
+    check(HistoryFormat.forSessions(5) == "за 5 сессий", HistoryFormat.forSessions(5))
+    check(HistoryFormat.forSessions(11) == "за 11 сессий", HistoryFormat.forSessions(11))
+    check(HistoryFormat.forSessions(21) == "за 21 сессию", HistoryFormat.forSessions(21))
+    check(HistoryFormat.phraseCount(1) == "1 фраза", HistoryFormat.phraseCount(1))
+    check(HistoryFormat.phraseCount(2) == "2 фразы", HistoryFormat.phraseCount(2))
+    check(HistoryFormat.phraseCount(5) == "5 фраз", HistoryFormat.phraseCount(5))
+    check(HistoryFormat.phraseCount(0) == "0 фраз", HistoryFormat.phraseCount(0))
+    check(HistoryFormat.wordCount(22) == "22 слова", HistoryFormat.wordCount(22))
+    check(HistoryFormat.wordCount(25) == "25 слов", HistoryFormat.wordCount(25))
+    check(HistoryFormat.minuteCount(1) == "1 минута", HistoryFormat.minuteCount(1))
+    check(HistoryFormat.minuteCount(2) == "2 минуты", HistoryFormat.minuteCount(2))
+    check(HistoryFormat.minuteCount(5) == "5 минут", HistoryFormat.minuteCount(5))
+    check(HistoryFormat.minuteCount(11) == "11 минут", HistoryFormat.minuteCount(11))
+    check(HistoryFormat.minuteCount(21) == "21 минута", HistoryFormat.minuteCount(21))
+    check(HistoryFormat.plural(101, one: "файл", few: "файла", many: "файлов") == "файл", "101 файл")
+    check(HistoryFormat.plural(104, one: "замена", few: "замены", many: "замен") == "замены", "104 замены")
+    check(HistoryFormat.duration(45) == "45 с", HistoryFormat.duration(45))
+    check(HistoryFormat.duration(60) == "1 минута", HistoryFormat.duration(60))
+    check(HistoryFormat.duration(120) == "2 минуты", HistoryFormat.duration(120))
+    check(HistoryFormat.duration(300) == "5 минут", HistoryFormat.duration(300))
+    check(HistoryFormat.duration(3600) == "1 ч", HistoryFormat.duration(3600))
+    check(HistoryFormat.duration(3660) == "1 ч 1 минута", HistoryFormat.duration(3660))
+    check(HistoryFormat.duration(3900) == "1 ч 5 минут", HistoryFormat.duration(3900))
+    check(HistoryFormat.wordsPerMinute(words: 10, durationS: 30) == "—", "короче минуты")
+    check(HistoryFormat.wordsPerMinute(words: 1, durationS: 60) == "1 слово/мин", HistoryFormat.wordsPerMinute(words: 1, durationS: 60))
+    check(HistoryFormat.wordsPerMinute(words: 2, durationS: 60) == "2 слова/мин", HistoryFormat.wordsPerMinute(words: 2, durationS: 60))
+    check(HistoryFormat.wordsPerMinute(words: 5, durationS: 60) == "5 слов/мин", HistoryFormat.wordsPerMinute(words: 5, durationS: 60))
+    check(HistoryFormat.wordsPerMinute(words: 21, durationS: 60) == "21 слово/мин", HistoryFormat.wordsPerMinute(words: 21, durationS: 60))
+    check(HistoryFormat.speechRate(words: 1, durationS: 30) == "2 слова/мин", HistoryFormat.speechRate(words: 1, durationS: 30))
+
+    let line = { (start: Int, end: Int, text: String) in
+        FeedPhrase(startMs: start, endMs: end, ts: "2026-12-10T10:49:0\(start / 1000)", text: text)
+    }
+    let glued = HistoryFormat.paragraphs([
+        line(0, 400, "Первая"),
+        line(500, 900, "вторая."),
+        line(1_900, 2_300, "После точки"),
+        line(2_500, 2_900, "ещё рядом"),
+        line(5_000, 5_400, "После паузы"),
+    ])
+    check(glued.count == 3, "три абзаца, получили \(glued.count)")
+    check(glued[0].map(\.text) == ["Первая", "вторая."], "короткая пауза без точки склеивает")
+    check(glued[1].map(\.text) == ["После точки", "ещё рядом"], "точка и секунда начинают абзац, короткая пауза его не рвёт")
+    check(glued[2].map(\.text) == ["После паузы"], "пауза от 2 с начинает абзац")
+    check(glued[0][0].ts == line(0, 400, "Первая").ts, "таймкод абзаца — первая фраза")
+    check(
+        HistoryFormat.paragraphText(glued) == "Первая вторая.\n\nПосле точки ещё рядом\n\nПосле паузы",
+        HistoryFormat.paragraphText(glued))
+    let tight = HistoryFormat.paragraphs([
+        line(0, 400, "Конец."),
+        line(1_399, 1_800, "ещё в абзаце"),
+    ])
+    check(tight.count == 1, "999 мс после точки не рвёт абзац")
 
     print("ok")
 }

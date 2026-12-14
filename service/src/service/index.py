@@ -10,6 +10,8 @@ import subprocess
 import sys
 import threading
 import time
+
+import psutil
 from datetime import date, datetime, timedelta
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -159,6 +161,8 @@ class Journal:
         self._paths: dict[str, Path] = {}
         self._settings = None
         self._next_folder: Path | None = None
+        # (monotonic, user+system). Окно около 5 с — то же, что process_cpu_percent у /debug/threads.
+        self._cpu_marks: list[tuple[float, float]] = []
 
     def bind(self, settings) -> None:
         """Настройки нужны автоудалению. Папка из них применяется в `adopt`."""
@@ -515,9 +519,21 @@ class Journal:
 
         return self._with(run)
 
+    def _service_cpu(self) -> float | None:
+        try:
+            times = psutil.Process().cpu_times()
+        except psutil.Error:
+            return None
+        return service_cpu_percent(self._cpu_marks, time.monotonic(), float(times.user) + float(times.system))
+
     def health(self) -> dict:
         fresh = self.last_audio > 0 and (time.monotonic() - self.last_audio) <= _AUDIO_FRESH_S
         cpu, memory = _usage()
+        window = self._service_cpu()
+        if window is not None:
+            cpu = window
+        from service.build_id import BUILD
+
         try:
             service_version = version("service")
         except PackageNotFoundError:
@@ -530,6 +546,7 @@ class Journal:
             "model_id": self.model_id,
             "disk_free_bytes": _disk_free(self.folder),
             "version": service_version,
+            "build": BUILD,
             "cpu_percent": cpu,
             "memory_bytes": memory,
         }
@@ -867,6 +884,31 @@ def _disk_free(folder: Path) -> int:
         return shutil.disk_usage(candidate).free
     except OSError:
         return shutil.disk_usage(Path.home()).free
+
+
+def service_cpu_percent(marks: list[tuple[float, float]], now: float, cpu_s: float) -> float | None:
+    """Доля одного ядра по user+system. Окно около 5 с, иначе — с прошлого среза.
+
+    `ps %cpu` — затухающее среднее ядра и с Activity Monitor не сходится.
+    Та же формула, что `process_cpu_percent` у GET /debug/threads.
+    """
+
+    marks.append((now, cpu_s))
+    while len(marks) > 1 and now - marks[0][0] > 6.5:
+        del marks[0]
+    baseline = None
+    for mark in marks[:-1]:
+        if now - mark[0] >= 4.5:
+            baseline = mark
+            break
+    if baseline is None and len(marks) >= 2 and now - marks[0][0] >= 0.4:
+        baseline = marks[0]
+    if baseline is None:
+        return None
+    elapsed = now - baseline[0]
+    if elapsed < 0.4:
+        return None
+    return round(max(0.0, cpu_s - baseline[1]) / elapsed * 100, 1)
 
 
 def _usage() -> tuple[float | None, int | None]:

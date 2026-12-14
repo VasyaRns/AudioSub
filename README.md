@@ -24,7 +24,13 @@ CODE_SIGN_IDENTITY = Apple Development
 DEVELOPMENT_TEAM = XXXXXXXXXX
 ```
 
-Подставьте свой Team ID (10 символов) в xcconfig или в команде. Аргументы `xcodebuild` перекрывают xcconfig. Другая подпись — тот же `CODE_SIGN_IDENTITY`.
+Подставьте свой Team ID (10 символов) в xcconfig или в команде. Аргументы `xcodebuild` перекрывают xcconfig. Другая подпись — тот же `CODE_SIGN_IDENTITY`. Обе конфигурации подписываются одной и той же личностью из xcconfig. Отдельной подписи Developer ID или App Store в проекте нет.
+
+Схема одна, `AudioSub`. Конфигурации две: Debug и Release. Отдельной тестовой или промежуточной конфигурации нет. Запуск из Xcode и действие Test идут как Debug. Профилирование и архив — как Release.
+
+Чужой Team ID добавляется в ту же команду: `DEVELOPMENT_TEAM=XXXXXXXXXX CODE_SIGN_IDENTITY="Apple Development"`.
+
+**Debug.** Повседневная сборка и запуск из Xcode. Код без оптимизаций, с отладчиком. Приложение передаёт сервису `--debug` и пишет сырой звук сессии в `/tmp/audiosub-live.wav`. Новая запись затирает файл. Подробности — в разделе «Где что лежит».
 
 ```
 xcodebuild -project app/AudioSub.xcodeproj -scheme AudioSub -configuration Debug \
@@ -32,13 +38,23 @@ xcodebuild -project app/AudioSub.xcodeproj -scheme AudioSub -configuration Debug
 open build/Build/Products/Debug/AudioSub.app
 ```
 
-С чужой командой:
+**Release.** Сборка, которой пользуются. Оптимизация `-O`, отладочный WAV не пишется, `--debug` не передаётся, маршруты `/debug/threads` и `/debug/freshness` не открываются.
 
 ```
-xcodebuild -project app/AudioSub.xcodeproj -scheme AudioSub -configuration Debug \
-  DEVELOPMENT_TEAM=XXXXXXXXXX CODE_SIGN_IDENTITY="Apple Development" \
+xcodebuild -project app/AudioSub.xcodeproj -scheme AudioSub -configuration Release \
   -derivedDataPath build build
+open build/Build/Products/Release/AudioSub.app
 ```
+
+**Тесты.** Это не третья сборка приложения. Сервис проверяется так:
+
+```
+cd service && uv run pytest
+```
+
+Файлы в `app/AudioSubTests/` в таргет Xcode не входят: `xcodebuild test` их не запускает.
+
+**Профиль и анализ.** Отдельных команд обычно не нужно: в схеме Profile собирает Release, Analyze — Debug. Архив для Organizer тоже Release (`xcodebuild -scheme AudioSub -configuration Release archive`). Папка `build/` после `-derivedDataPath build` общая для обеих конфигураций. Приложения лежат в разных подкаталогах и друг друга не затирают.
 
 Фаза «Bundle service» копирует в `AudioSub.app/Contents/Resources/service` файлы `pyproject.toml`, `uv.lock`, `.python-version` и каталог `src` (без `__pycache__` и без тестов). У таргета AudioSub стоит `ENABLE_USER_SCRIPT_SANDBOXING = NO`: со включённой песочницей скриптов эта фаза не записывает файлы в бандл. На уровне проекта значение `YES`, у таргета оно перекрыто. Песочница самого приложения выключена (`ENABLE_APP_SANDBOX = NO`), hardened runtime включён.
 
@@ -87,7 +103,7 @@ uv, VAD и каждый файл модели сверяются по SHA256 (`a
 
 **Начать и остановить.** «Начать запись» поднимает сервис, если его ещё нет, начинает захват системного звука и открывает окно субтитров. Пока сервис запускается, панель уже показывает «Идёт запись», а «Остановить запись» отменяет запуск. «Остановить запись» во время записи останавливает звук, ждёт последние фразы до 15 с и прячет окно. Процесс сервиса при этом не гасится: дашборд ходит в него и в простое. «Остановить запись» во время перезапуска обрывает сессию сразу.
 
-**Окно субтитров.** Сначала «Слушаю…», затем последние фразы. Сколько строк держать на экране, размер текста и прозрачность фона задаются в «Настройках»; по умолчанию две строки, 22 pt и фон 70%. Сдвиг ползунка виден сразу, даже пока окно открыто. Окно не забирает фокус: можно печатать в другом приложении. Его тянут мышью, положение запоминается. По умолчанию оно внизу по центру и остаётся поверх полноэкранных окон. Если включено «Не давать экрану засыпать», на время сессии сон дисплея и системы запрещён (`beginActivity` с `idleDisplaySleepDisabled` и `idleSystemSleepDisabled`, причина «Запись живых субтитров»). Проверка во время записи: `pmset -g assertions`. Запрет снимается, когда сессия закончилась, в том числе после сбоя.
+**Окно субтитров.** Сначала «Слушаю…», затем хвост текста: на экране не больше N видимых строк (1, 2 или 3, по умолчанию 2), старые строки уходят вверх. Одна длинная фраза не растягивает окно выше этого лимита. Гипотеза и финал режутся одинаково. Размер 14–40 pt (по умолчанию 22), ширина 30–80% экрана (по умолчанию 50%), непрозрачность фона по умолчанию 70% (0% — только текст с тенью, 100% — сплошная подложка). «Подгонять размер под лимит строк» уменьшает шрифт не ниже 70% выбранного и не ниже 12 pt, и только потом обрезает. Сдвиг ползунка виден сразу в окне и в предпросмотре группы «Субтитры на экране». Окно не забирает фокус: можно печатать в другом приложении. Его тянут мышью, положение запоминается. По умолчанию оно внизу по центру и остаётся поверх полноэкранных окон. Если включено «Не давать экрану засыпать», на время сессии сон дисплея и системы запрещён (`beginActivity` с `idleDisplaySleepDisabled` и `idleSystemSleepDisabled`, причина «Запись живых субтитров»). Проверка во время записи: `pmset -g assertions`. Запрет снимается, когда сессия закончилась, в том числе после сбоя.
 
 **Файл.** Пишет сервис, не окно. Сессия — `~/Documents/Subtitles/YYYY-MM-DD_HH-mm.md`, время в имени локальное, с точностью до минуты. Первая строка новой сессии — `# ГГГГ-ММ-ДД ЧЧ:ММ`. Фраза дописывается как `[HH:MM:SS] текст` и сразу сбрасывается на диск. Часы в скобках — начало сессии плюс смещение начала речи, обрезанное до секунды. Переводы строк в тексте заменяются пробелом. Второе «Начать запись» в ту же минуту дописывает тот же файл. «Открыть папку» на панели создаёт `~/Documents/Subtitles`, если её нет, и открывает её в Finder.
 
@@ -170,13 +186,80 @@ pkill -STOP -f "service.main serve"
 | Поиск недоступен | Непустой поиск не дождался ответа. Список при этом не фильтруется по тексту на клиенте. |
 | В папке service выполните `uv sync` | В UserDefaults или `AUDIOSUB_ROOT` указана папка service, а в ней нет `.venv/bin/python`. |
 
-Данные:
+## Где что лежит
 
-- установка, VAD, веса и `models.toml` — `~/Library/Application Support/AudioSub`;
-- кэш истории `index.db` — `~/Library/Application Support/Subtitles`;
-- расшифровки и тестовые WAV — `~/Documents/Subtitles`;
-- настройки экрана «Настройки» — `~/Library/Application Support/Subtitles/settings.json` (`GET`/`PUT /settings`). Папка service для разработки — UserDefaults домена `app.audiosub.AudioSub` или `AUDIOSUB_ROOT`, кнопки для неё нет;
-- положение окна субтитров — autosave `SubtitlePanel`.
+`~` — домашняя папка. Источник правды для текста — файлы расшифровок. `index.db` сервис пересобирает из них сам.
+
+### Запись отладки
+
+Только сборка Debug. Приложение передаёт сервису `--debug` и `AUDIOSUB_DEBUG_WAV=/tmp/audiosub-live.wav`. Release и `serve` из терминала файл не создают, пока переменную не задать самим.
+
+| Что | Куда |
+| --- | --- |
+| Сырой звук сессии | `/tmp/audiosub-live.wav` |
+
+Файл — WAV, моно, 16 кГц, s16le: те же кадры PCM, что приложение послало в WebSocket. Открывается заново в начале каждого соединения (`wb`), поэтому новая запись затирает предыдущую. Закрывается, когда сокет закрылся. macOS чистит `/tmp` при перезагрузке.
+
+Счётчики свежести и потоков на диск не пишутся. Они живут в памяти процесса и пропадают вместе с ним. Пока сервис запущен с `--debug`: `GET /debug/freshness` (без ожидания) и `GET /debug/threads` (блокируется на 5 с).
+
+### Расшифровки
+
+| Что | Куда |
+| --- | --- |
+| Сессии | `~/Documents/Subtitles/YYYY-MM-DD_HH-mm.md` |
+| Тот же час, другой формат | то же имя с `.txt` или `.srt`, как выбрано в настройках |
+| Своя папка | поле `folder` в `settings.json`. Пустое поле — путь выше |
+| Переопределение папки | `AUDIOSUB_SUBTITLES`, сильнее поля `folder` |
+| Временный файл переименования | `~/Documents/Subtitles/.<имя сессии>.tmp`, в той же папке. После замены удаляется |
+| Удалённая сессия | Корзина. Приложение переносит туда сам файл, не через сервис |
+
+Вторая запись в ту же минуту дописывает тот же файл. Короткий финал (короче 0,4 с или короче двух символов) в файл не попадает, если `drop_short_phrases` включён.
+
+### Кэш и настройки сервиса
+
+| Что | Куда |
+| --- | --- |
+| Индекс истории | `~/Library/Application Support/Subtitles/index.db` |
+| Свой файл индекса | `AUDIOSUB_INDEX` |
+| Настройки экрана «Настройки» | `~/Library/Application Support/Subtitles/settings.json` |
+| Свой файл настроек | `AUDIOSUB_SETTINGS` |
+
+`index.db` — кэш. Текст лежит в файле сессии. Перед списком, сессией, поиском и статистикой сервис сверяет папку с базой по пути, времени изменения и размеру. `settings.json` появляется после первого сохранения. Пока файла нет, сервис отвечает значениями по умолчанию.
+
+### Установка, VAD и модели
+
+Всё, что ставит установщик, лежит в `~/Library/Application Support/AudioSub`, не в подписанном бандле:
+
+| Путь | Что это |
+| --- | --- |
+| `bin/uv` | uv 0.13.13 |
+| `python/` | Python 3.12, каталог uv |
+| `venv/` | окружение сервиса. Интерпретатор — `venv/bin/python` |
+| `cache/` | кэш uv |
+| `silero_vad.onnx` | Silero VAD. Свой файл — `AUDIOSUB_VAD` или `--vad` |
+| `models.toml` | реестр моделей. Свой файл — `AUDIOSUB_MODELS` |
+| `models/<id>/` | веса. Установщик кладёт сюда `gigaam-v3-e2e-ctc`. Модель с экрана «Модели» (ссылка Hugging Face или папка) тоже попадает в `models/`, id — slug имени репозитория или папки |
+| `*.part` | недокачанный кусок рядом с целевым файлом. После успешной закачки заменяется |
+
+Токен Hugging Face — не файл. Связка ключей, служба `AudioSub`, учётная запись `huggingface`. Приложение читает его само и передаёт в запрос. Сервис связку не открывает.
+
+### Настройки приложения
+
+Домен UserDefaults — `app.audiosub.AudioSub` (`defaults read app.audiosub.AudioSub`).
+
+| Ключ | Что это |
+| --- | --- |
+| `serviceDirectory` | папка `service` для разработки. Пусто — Python из установки. Кнопки выбора нет. При первом запуске, если ключа ещё нет, берётся `AUDIOSUB_ROOT` |
+| `offlineOnly` | не ходить в Hugging Face |
+| `NSWindow Frame SubtitlePanel` | положение и размер окна субтитров |
+
+### Сборка и разработка
+
+| Путь | Что это |
+| --- | --- |
+| `service/.venv/` | окружение `uv sync` в репозитории. В git не входит |
+| `build/` | DerivedData команды из этого README. Debug-приложение — `build/Build/Products/Debug/AudioSub.app`. В git не входит |
+| `AudioSub.app/Contents/Resources/service/` | копия исходников сервиса внутри бандла: `pyproject.toml`, `uv.lock`, `.python-version`, `src` |
 
 С чистого листа: выйдите из приложения, удалите `~/Library/Application Support/AudioSub` и при необходимости `~/Documents/Subtitles` вместе с кэшем `~/Library/Application Support/Subtitles`, затем сбросьте настройки:
 
@@ -207,7 +290,7 @@ uv run python -m service.main serve --port 8765
 - `models add`: `--path`, `--model` (обязательны), `--id`, `--quantization`, `--no-load`;
 - `models check`: необязательный `id`, `--load` (без него проверяется только наличие `*.onnx`);
 - `transcribe`: путь к WAV, `--model`;
-- `serve`: `--port` (обязателен, `0` — порт выбирает система), `--model`, `--vad`, `--max-phrase`, `--exit-with-stdin`.
+- `serve`: `--port` (обязателен, `0` — порт выбирает система), `--model`, `--vad`, `--max-phrase`, `--exit-with-stdin`, `--debug` (включает `GET /debug/threads` и `GET /debug/freshness`; WAV пишет, только если задан `AUDIOSUB_DEBUG_WAV`).
 
 Тесты:
 
@@ -247,8 +330,10 @@ cd service && uv run pytest
 | `AUDIOSUB_VAD` | вручную | путь к `silero_vad.onnx`; иначе файл в каталоге поддержки. То же делает `--vad` |
 | `AUDIOSUB_MODELS` | вручную | путь к `models.toml`; иначе `~/Library/Application Support/AudioSub/models.toml` |
 | `AUDIOSUB_ROOT` | схема запуска, по желанию | начальная папка service, если в настройках её ещё нет |
-| `AUDIOSUB_SUBTITLES` | вручную | папка расшифровок вместо `~/Documents/Subtitles` |
+| `AUDIOSUB_SUBTITLES` | вручную | папка расшифровок вместо `~/Documents/Subtitles`. Сильнее поля `folder` в настройках |
 | `AUDIOSUB_INDEX` | вручную | файл индекса вместо `~/Library/Application Support/Subtitles/index.db` |
+| `AUDIOSUB_SETTINGS` | вручную | файл настроек вместо `~/Library/Application Support/Subtitles/settings.json` |
+| `AUDIOSUB_DEBUG_WAV` | Debug-сборка приложения | куда писать сырой WAV сессии. Приложение ставит `/tmp/audiosub-live.wav`. Без переменной файл не создаётся |
 
 Установщик на время `uv sync` задаёт `UV_PROJECT_ENVIRONMENT`, `UV_CACHE_DIR`, `UV_PYTHON_INSTALL_DIR`, `UV_PYTHON_DOWNLOADS=automatic` и `UV_NO_CONFIG=1`.
 

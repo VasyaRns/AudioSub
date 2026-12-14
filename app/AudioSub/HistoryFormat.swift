@@ -30,6 +30,13 @@ enum HistoryRange: String, CaseIterable, Identifiable {
     }
 }
 
+struct FeedPhrase: Equatable {
+    var startMs: Int
+    var endMs: Int
+    var ts: String
+    var text: String
+}
+
 enum HistoryFormat {
     /// Сервис сам пишет `# 2026-12-10 10:52`. Это не имя, которое задал человек.
     static func hasCustomName(name: String, id: String, startedAt: String) -> Bool {
@@ -98,17 +105,40 @@ enum HistoryFormat {
         let seconds = max(0, seconds)
         if seconds < 60 { return "\(seconds) с" }
         let minutes = seconds / 60
-        if minutes < 60 { return "\(minutes) мин" }
+        if minutes < 60 { return minuteCount(minutes) }
         let hours = minutes / 60
         let rest = minutes % 60
         if rest == 0 { return "\(hours) ч" }
-        return "\(hours) ч \(rest) мин"
+        return "\(hours) ч \(minuteCount(rest))"
     }
 
+    /// Короче минуты чип истории показывает «—». Дашборд считает темп и на более коротком отрезке.
     static func wordsPerMinute(words: Int, durationS: Int) -> String {
         guard durationS >= 60 else { return "—" }
+        return speechRate(words: words, durationS: durationS)
+    }
+
+    static func speechRate(words: Int, durationS: Int) -> String {
+        guard durationS > 0 else { return "—" }
         let rate = Int((Double(words) / (Double(durationS) / 60)).rounded())
-        return "\(rate) слово/мин"
+        return "\(rate) \(plural(rate, one: "слово", few: "слова", many: "слов"))/мин"
+    }
+
+    static func minuteCount(_ count: Int) -> String {
+        countText(count, one: "минута", few: "минуты", many: "минут")
+    }
+
+    static func phraseCount(_ count: Int) -> String {
+        countText(count, one: "фраза", few: "фразы", many: "фраз")
+    }
+
+    static func wordCount(_ count: Int) -> String {
+        countText(count, one: "слово", few: "слова", many: "слов")
+    }
+
+    /// «за 1 сессию», винительный.
+    static func forSessions(_ count: Int) -> String {
+        "за \(count.formatted()) \(plural(count, one: "сессию", few: "сессии", many: "сессий"))"
     }
 
     static func modelTitle(_ id: String?) -> String? {
@@ -122,7 +152,7 @@ enum HistoryFormat {
     }
 
     static func rowMeta(phrases: Int, matches: Int, searching: Bool) -> String {
-        let phraseText = countText(phrases, one: "фраза", few: "фразы", many: "фраз")
+        let phraseText = phraseCount(phrases)
         guard searching else { return phraseText }
         let matchText = countText(matches, one: "совпадение", few: "совпадения", many: "совпадений")
         return "\(phraseText) · \(matchText)"
@@ -130,7 +160,31 @@ enum HistoryFormat {
 
     static func matchSummary(matches: Int, sessions: Int) -> String {
         let matchText = countText(matches, one: "совпадение", few: "совпадения", many: "совпадений")
-        return "\(matchText) в \(sessions.formatted()) \(sessionsWord(sessions))"
+        let whereWord = plural(sessions, one: "сессии", few: "сессиях", many: "сессиях")
+        return "\(matchText) в \(sessions.formatted()) \(whereWord)"
+    }
+
+    /// Новый абзац, если между фразами хотя бы 2 с, или фраза кончилась точкой и пауза хотя бы 1 с.
+    /// Пауза — от конца предыдущей до начала следующей. Таймкод абзаца — время первой фразы.
+    static func paragraphs(_ phrases: [FeedPhrase]) -> [[FeedPhrase]] {
+        guard let first = phrases.first else { return [] }
+        var groups: [[FeedPhrase]] = [[first]]
+        for phrase in phrases.dropFirst() {
+            let previous = groups[groups.count - 1].last!
+            let gap = phrase.startMs - previous.endMs
+            let ended = previous.text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(".")
+            if gap >= 2_000 || (ended && gap >= 1_000) {
+                groups.append([phrase])
+            } else {
+                groups[groups.count - 1].append(phrase)
+            }
+        }
+        return groups
+    }
+
+    /// Фразы абзаца через пробел, абзацы через пустую строку. Таймкодов нет.
+    static func paragraphText(_ groups: [[FeedPhrase]]) -> String {
+        groups.map { $0.map(\.text).joined(separator: " ") }.joined(separator: "\n\n")
     }
 
     /// Окно вокруг первого вхождения. Многоточие стоит там, где фраза обрезана.
@@ -175,15 +229,8 @@ enum HistoryFormat {
         return String(format: "%04d-%02d-%02d %02d:%02d", parts.year, parts.month, parts.day, parts.hour, parts.minute)
     }
 
-    private static func sessionsWord(_ count: Int) -> String {
-        let value = abs(count) % 100
-        let tail = value % 10
-        if value > 10 && value < 20 { return "сессиях" }
-        if tail == 1 { return "сессии" }
-        return "сессиях"
-    }
-
-    private static func plural(_ count: Int, one: String, few: String, many: String) -> String {
+    /// 1, 21, 31 → one; 2–4, 22–24 → few; 0, 5–20, 11–14 → many.
+    static func plural(_ count: Int, one: String, few: String, many: String) -> String {
         let value = abs(count) % 100
         let tail = value % 10
         if value > 10 && value < 20 { return many }

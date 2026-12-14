@@ -234,38 +234,42 @@ struct ModelsPage: View {
             Button {
                 select(item)
             } label: {
-                Image(systemName: item.active ? "circle.fill" : "circle")
-                    .font(.system(size: 15))
-                    .foregroundStyle(item.active ? Palette.accent : Palette.secondary)
+                HStack(alignment: .center, spacing: 12) {
+                    Image(systemName: item.active ? "circle.fill" : "circle")
+                        .font(.system(size: 15))
+                        .foregroundStyle(item.active ? Palette.accent : Palette.secondary)
+                        .frame(width: 28, height: 28)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.name ?? item.id)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Palette.text)
+                        HStack(spacing: 6) {
+                            if let language = spoken(item.language) {
+                                Chip(text: language)
+                            }
+                            if let kind = item.kind {
+                                Chip(text: kind == "streaming" ? "поток" : "офлайн")
+                            }
+                            if let quantization = item.quantization, !quantization.isEmpty, quantization != "none" {
+                                Chip(text: quantization.uppercased())
+                            }
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    Text(item.speed.map { "×\($0)" } ?? "")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.secondary)
+                        .frame(width: 44, alignment: .trailing)
+                    Text(item.sizeBytes.map { "≈ \(approxBytes($0))" } ?? "")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.tertiary)
+                        .frame(width: 80, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(item.active || model.isBusy)
-            .padding(.trailing, 4)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(item.name ?? item.id)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Palette.text)
-                HStack(spacing: 6) {
-                    if let language = spoken(item.language) {
-                        Chip(text: language)
-                    }
-                    if let kind = item.kind {
-                        Chip(text: kind == "streaming" ? "поток" : "офлайн")
-                    }
-                    if let quantization = item.quantization, !quantization.isEmpty, quantization != "none" {
-                        Chip(text: quantization.uppercased())
-                    }
-                }
-            }
-            Spacer(minLength: 8)
-            Text(item.speed.map { "×\($0)" } ?? "")
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.secondary)
-                .frame(width: 44, alignment: .trailing)
-            Text(item.sizeBytes.map { "≈ \(approxBytes($0))" } ?? "")
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.tertiary)
-                .frame(width: 80, alignment: .leading)
             HStack(spacing: 8) {
                 if item.update == true {
                     Badge(text: "Есть обновление", color: Palette.accent)
@@ -460,12 +464,7 @@ private func filesCaption(_ count: Int, _ bytes: Int) -> String {
 }
 
 private func filesWord(_ count: Int) -> String {
-    let mod10 = count % 10
-    let mod100 = count % 100
-    if (11...14).contains(mod100) { return "файлов" }
-    if mod10 == 1 { return "файл" }
-    if (2...4).contains(mod10) { return "файла" }
-    return "файлов"
+    HistoryFormat.plural(count, one: "файл", few: "файла", many: "файлов")
 }
 
 private func fraction(_ received: Int, _ total: Int) -> Double {

@@ -10,6 +10,8 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 
+from service.debug import sample_threads
+from service.freshness import snapshot as freshness_snapshot
 from service.errors import ServiceError
 from service.hub import Hub, check_updates
 from service.index import Journal, parse_day
@@ -24,6 +26,7 @@ def create_app(
     offline: bool = False,
     hub: Hub | None = None,
     settings=None,
+    debug: bool = False,
 ) -> FastAPI:
     hub = hub or Hub(offline=offline)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -139,6 +142,16 @@ def create_app(
     async def updates(request: Request) -> dict:
         body = await _optional_object(request)
         return check_updates(hub, _token_override(body))
+
+    if debug:
+
+        @app.get("/debug/threads")
+        async def debug_threads() -> dict:
+            return await sample_threads()
+
+        @app.get("/debug/freshness")
+        def debug_freshness() -> dict:
+            return freshness_snapshot()
 
     return app
 

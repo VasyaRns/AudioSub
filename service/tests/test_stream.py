@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 import time
 
 import numpy as np
@@ -131,6 +132,37 @@ def test_unaligned_frames_keep_timeline():
     assert phrases[0].start == pytest.approx(1.9, abs=0.07)
 
 
+def test_cpu_session_is_sequential_and_does_not_spin():
+    import onnxruntime as rt
+
+    from service.ort import cpu_session_options
+
+    options = cpu_session_options(intra_op_threads=1)
+    assert options.intra_op_num_threads == 1
+    assert options.inter_op_num_threads == 1
+    assert options.execution_mode == rt.ExecutionMode.ORT_SEQUENTIAL
+    assert options.get_session_config_entry("session.intra_op.allow_spinning") == "0"
+    spinning = cpu_session_options(intra_op_threads=2, spin_us=1000)
+    assert spinning.get_session_config_entry("session.intra_op.allow_spinning") == "1"
+    assert spinning.get_session_config_entry("session.intra_op.spin_duration_us") == "1000"
+
+
+def test_vad_session_is_one_per_process():
+    from pathlib import Path
+
+    path = Path.home() / "Library/Application Support/AudioSub/silero_vad.onnx"
+    if not path.is_file():
+        pytest.skip("нет silero_vad.onnx")
+    from service.vad import SileroVad
+
+    first = SileroVad(path)
+    second = SileroVad(path)
+    assert first._runtime is second._runtime
+    hop = np.zeros(512, dtype=np.float32)
+    assert 0.0 <= first(hop) <= 1.0
+    assert 0.0 <= second(hop) <= 1.0
+
+
 def test_missing_vad_file(tmp_path):
     from service.errors import ServiceError
     from service.vad import SileroVad
@@ -187,6 +219,98 @@ def test_server_sends_phrases_as_json():
     assert partials[0]["id"] == 1
     assert partials[0]["text"].startswith("фраза")
     assert messages[0]["partial"] is True
+
+
+def test_partial_waits_half_a_second_and_does_not_queue():
+    started = threading.Event()
+    release = threading.Event()
+    calls = 0
+
+    def recognize(samples: np.ndarray) -> str:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            started.set()
+            release.wait(2)
+        return "фраза"
+
+    async def scenario() -> None:
+        ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(server.run(0, recognize, lambda: loudness_vad, on_ready=ready.set_result))
+        port = await ready
+        async with connect(f"ws://127.0.0.1:{port}") as client:
+            for frame in frames(pcm(2.0, True)):
+                await client.send(frame)
+            for _ in range(50):
+                if started.is_set():
+                    break
+                await asyncio.sleep(0.02)
+            assert started.is_set()
+            await asyncio.sleep(0.05)
+            # 2 с звука — это четыре шага по 500 мс, но вторая гипотеза в очередь не встаёт.
+            assert calls == 1
+            release.set()
+            await client.send(server.END_MESSAGE)
+            async with asyncio.timeout(2):
+                async for raw in client:
+                    if not json.loads(raw).get("partial"):
+                        break
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert calls >= 1
+
+
+def test_running_partial_is_dropped_when_the_phrase_closes():
+    state = {"calls": 0}
+    started = threading.Event()
+
+    def recognize(samples: np.ndarray) -> str:
+        state["calls"] += 1
+        if state["calls"] == 1:
+            started.set()
+            time.sleep(0.4)
+            return "черновик"
+        return "финал"
+
+    async def scenario() -> list[str]:
+        ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(server.run(0, recognize, lambda: loudness_vad, on_ready=ready.set_result))
+        port = await ready
+        texts = []
+        async with connect(f"ws://127.0.0.1:{port}") as client:
+            for frame in frames(pcm(1.0, True)):
+                await client.send(frame)
+            for _ in range(50):
+                if started.is_set():
+                    break
+                await asyncio.sleep(0.02)
+            assert started.is_set()
+            for frame in frames(pcm(0.6, False)):
+                await client.send(frame)
+            async with asyncio.timeout(2):
+                while True:
+                    message = json.loads(await client.recv())
+                    texts.append(message["text"])
+                    if not message.get("partial"):
+                        break
+            # Медленный черновик ещё спит. После финала он не должен доехать.
+            try:
+                extra = await asyncio.wait_for(client.recv(), 0.6)
+            except TimeoutError:
+                extra = None
+            if extra is not None:
+                texts.append(json.loads(extra)["text"])
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return texts
+
+    texts = asyncio.run(scenario())
+    assert "финал" in texts
+    assert "черновик" not in texts
 
 
 def test_empty_final_clears_shown_partial():

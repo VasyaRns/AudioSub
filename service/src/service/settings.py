@@ -27,11 +27,13 @@ def defaults() -> dict:
         "application_ids": [],
         "prevent_sleep": True,
         "pause_on_silence": True,
+        # Финал короче 0,4 с или короче двух символов не пишется в файл и базу.
+        "drop_short_phrases": True,
         "hotkey": dict(DEFAULT_HOTKEY),
         "vad_threshold": 0.5,
         # Тишина до финала и шаг промежуточной гипотезы. Читаются при новом WebSocket.
         "pause_ms": 250,
-        "partial_interval_ms": 320,
+        "partial_interval_ms": 500,
         "glossary": [],
         "folder": "",
         "format": "md",
@@ -39,6 +41,8 @@ def defaults() -> dict:
         "subtitle_font_size": 22,
         "subtitle_opacity": 0.7,
         "subtitle_lines": 2,
+        "subtitle_width": 50,
+        "subtitle_fit": False,
         "offline": False,
         "launch_at_login": False,
     }
@@ -117,7 +121,7 @@ def _field(key: str, value):
         if value not in _FORMATS:
             raise ServiceError("invalid_settings", "Формат: md, txt или srt")
         return value
-    if key in ("prevent_sleep", "pause_on_silence", "offline", "launch_at_login"):
+    if key in ("prevent_sleep", "pause_on_silence", "offline", "launch_at_login", "subtitle_fit", "drop_short_phrases"):
         if not isinstance(value, bool):
             raise ServiceError("invalid_settings", f"{key} должен быть true или false")
         return value
@@ -127,17 +131,29 @@ def _field(key: str, value):
         return int(_number(key, value, 160, 800))
     if key == "partial_interval_ms":
         # 0 выключает гипотезы по ходу речи: в сокет уходит только финал после паузы.
+        # Короче 500 мс шаг не бывает: иначе на длинной фразе гипотезы встают в очередь.
         if value == 0:
             return 0
-        return int(_number(key, value, 160, 2000))
+        return int(_number(key, value, 500, 2000))
     if key == "subtitle_font_size":
-        return _number(key, value, 12, 48)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ServiceError("invalid_settings", "subtitle_font_size должен быть числом")
+        number = float(value)
+        if number != number or number < 0 or number > 10000:
+            raise ServiceError("invalid_settings", "subtitle_font_size должен быть числом")
+        # Раньше ползунок был 12…48. На экране теперь 14…40, шаг 1.
+        return float(min(40, max(14, round(number))))
     if key == "subtitle_opacity":
         return _number(key, value, 0, 1)
     if key == "subtitle_lines":
         if value not in (1, 2, 3):
-            raise ServiceError("invalid_settings", "Число строк: 1, 2 или 3")
+            raise ServiceError("invalid_settings", "Максимум строк: 1, 2 или 3")
         return value
+    if key == "subtitle_width":
+        number = _number(key, value, 30, 80)
+        if number != int(number):
+            raise ServiceError("invalid_settings", "Ширина окна: целое число от 30 до 80")
+        return int(number)
     if key == "retention_days":
         if value is None:
             return None

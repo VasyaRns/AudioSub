@@ -97,7 +97,11 @@ def _serve(args: argparse.Namespace) -> int:
     _require_offline(entry)
     offline = args.offline or os.environ.get("AUDIOSUB_OFFLINE") == "1"
     vad_file = Path(args.vad).expanduser() if args.vad else server.vad_path()
-    SileroVad(vad_file)
+    SileroVad(vad_file, trace=args.debug)
+    if args.debug:
+        from service.freshness import enable
+
+        enable()
     recognize, timed = BACKENDS[entry.backend].stream_recognizers(entry)
 
     from service.index import Journal, database_path, folder_path
@@ -124,7 +128,7 @@ def _serve(args: argparse.Namespace) -> int:
             server.run(
                 args.port,
                 recognize,
-                lambda: SileroVad(vad_file),
+                lambda: SileroVad(vad_file, trace=args.debug),
                 max_phrase_s=max_phrase_s,
                 on_ready=ready,
                 exit_with_stdin=args.exit_with_stdin,
@@ -134,6 +138,7 @@ def _serve(args: argparse.Namespace) -> int:
                 timed=timed,
                 offline=offline,
                 settings=store,
+                debug=args.debug,
             )
         )
     except OSError as error:
@@ -240,6 +245,7 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--max-phrase", type=float, default=None)
     serve.add_argument("--exit-with-stdin", action="store_true")
     serve.add_argument("--offline", action="store_true")
+    serve.add_argument("--debug", action="store_true")
     _json_flag(serve)
     return parser
 

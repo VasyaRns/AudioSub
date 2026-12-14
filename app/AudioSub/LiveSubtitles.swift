@@ -58,8 +58,14 @@ final class SubtitleServer: @unchecked Sendable {
         if offline {
             arguments.append("--offline")
         }
+        #if DEBUG
+        arguments.append("--debug")
+        #endif
         let process = try ServiceRunner.makeProcess(service: service, arguments: arguments)
         process.environment?["AUDIOSUB_TOKEN"] = token
+        #if DEBUG
+        process.environment?["AUDIOSUB_DEBUG_WAV"] = "/tmp/audiosub-live.wav"
+        #endif
         let input = Pipe()
         let output = Pipe()
         let errors = Pipe()

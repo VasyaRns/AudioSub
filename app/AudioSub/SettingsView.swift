@@ -74,13 +74,13 @@ struct SettingsPage: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                .tint(segmentSelected)
+                .frame(minHeight: 28)
             }
             if settings.value.audioSource == "applications" {
                 divider
                 row("Приложения", caption: appCaption) {
                     Button("Выбрать…") { appsOpen = true }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(FieldButtonStyle())
                 }
             }
             divider
@@ -106,33 +106,33 @@ struct SettingsPage: View {
 
     private var recognition: some View {
         VStack(spacing: 0) {
-            row("Модель", caption: "Управление моделями — в разделе «Модели»") {
+            row("Модель", caption: modelCaption) {
                 if model.models.isEmpty {
                     Text("Нет модели")
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.secondary)
                 } else {
-                    Picker("Модель", selection: modelSelection) {
-                        ForEach(model.models) { item in
-                            Text(modelTitle(item)).tag(item.id)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .fixedSize()
-                    .disabled(model.isBusy)
+                    MenuField(
+                        selection: modelSelection,
+                        options: model.models.map { ($0.id, modelTitle($0)) })
+                        .allowsHitTesting(modelLockedReason == nil)
                 }
             }
             divider
             row("Чувствительность к паузам", caption: nil) {
-                Slider(value: sensitivity, in: 0...1)
-                    .tint(Palette.accent)
-                    .frame(width: 180)
+                valueSlider(sensitivity, in: 0...1, number: sensitivityPercent, numberRange: 0...100, suffix: "%")
+            }
+            divider
+            row("Отбрасывать очень короткие фразы", caption: "Короче 0,4 с или двух символов не пишутся") {
+                Toggle("Отбрасывать очень короткие фразы", isOn: settings.edit(\.dropShortPhrases))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .tint(Palette.ok)
             }
             divider
             row("Глоссарий замен", caption: glossaryCaption) {
                 Button("Изменить…") { glossaryOpen = true }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(FieldButtonStyle())
             }
         }
     }
@@ -141,7 +141,7 @@ struct SettingsPage: View {
         VStack(spacing: 0) {
             row("Папка для текстов", caption: settings.folderCaption) {
                 Button("Выбрать…") { chooseFolder() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(FieldButtonStyle())
             }
             divider
             row("Формат", caption: nil) {
@@ -153,39 +153,37 @@ struct SettingsPage: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                .tint(segmentSelected)
+                .frame(minHeight: 28)
             }
             divider
             row("Автоудаление записей", caption: "Старые сессии удаляются вместе с текстом") {
-                Picker("Автоудаление записей", selection: retention) {
-                    Text("Никогда").tag(0)
-                    Text("7 дней").tag(7)
-                    Text("30 дней").tag(30)
-                    Text("90 дней").tag(90)
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .fixedSize()
+                MenuField(
+                    selection: retention,
+                    options: [(0, "Никогда"), (7, "7 дней"), (30, "30 дней"), (90, "90 дней")])
             }
         }
     }
 
     private var overlay: some View {
         VStack(spacing: 0) {
+            SubtitlePreview(style: previewStyle)
+                .frame(height: 236)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .padding(10)
+            divider
             row("Размер текста", caption: nil) {
-                Slider(value: settings.edit(\.subtitleFontSize), in: 12...48)
-                    .tint(Palette.accent)
-                    .frame(width: 180)
+                valueSlider(fontSlider, in: 14...40, number: fontPoints, numberRange: 14...40, suffix: "пт")
             }
             divider
-            row("Прозрачность фона", caption: nil) {
-                Slider(value: settings.edit(\.subtitleOpacity), in: 0.35...1)
-                    .tint(Palette.accent)
-                    .frame(width: 180)
+            row("Непрозрачность фона", caption: nil) {
+                valueSlider(opacitySlider, in: 0...1, number: opacityPoints, numberRange: 0...100, suffix: "%")
             }
             divider
-            row("Строк одновременно", caption: nil) {
-                Picker("Строк одновременно", selection: settings.edit(\.subtitleLines)) {
+            row(
+                "Максимум строк",
+                caption: "Сколько строк текста видно на экране. Старые строки исчезают."
+            ) {
+                Picker("Максимум строк", selection: settings.edit(\.subtitleLines)) {
                     Text("1").tag(1)
                     Text("2").tag(2)
                     Text("3").tag(3)
@@ -193,7 +191,21 @@ struct SettingsPage: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                .tint(segmentSelected)
+                .frame(minHeight: 28)
+            }
+            divider
+            row("Ширина окна", caption: nil) {
+                valueSlider(widthSlider, in: 30...80, number: widthPoints, numberRange: 30...80, suffix: "%")
+            }
+            divider
+            row(
+                "Подгонять размер под лимит строк",
+                caption: "Если текст не влезает, шрифт уменьшается (не меньше 70 % от выбранного)"
+            ) {
+                Toggle("Подгонять размер под лимит строк", isOn: settings.edit(\.subtitleFit))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .tint(Palette.ok)
             }
         }
     }
@@ -230,7 +242,7 @@ struct SettingsPage: View {
                         .frame(height: 32)
                         .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
                     Button("Сохранить") { saveToken() }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(FieldButtonStyle())
                 }
                 if !tokenNote.isEmpty {
                     Text(tokenNote)
@@ -247,7 +259,7 @@ struct SettingsPage: View {
             Button(recordingHotKey ? "Клавиша…" : (settings.value.hotkey?.title ?? "Нет")) {
                 recordingHotKey.toggle()
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(FieldButtonStyle())
             .help("Нажмите и введите новое сочетание")
             .overlay {
                 if recordingHotKey {
@@ -261,11 +273,13 @@ struct SettingsPage: View {
                 Button {
                     settings.update { $0.hotkey = nil }
                     recordingHotKey = false
-                } label: {
+                }                 label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .foregroundStyle(Palette.secondary)
                 .help("Убрать сочетание")
                 .opacity(hotKeyHover ? 1 : 0)
@@ -277,11 +291,23 @@ struct SettingsPage: View {
 
     private var sensitivity: Binding<Double> {
         Binding(
-            get: { (0.85 - settings.value.vadThreshold) / 0.7 },
+            get: {
+                let raw = (0.85 - settings.value.vadThreshold) / 0.7
+                return min(1, max(0, (raw * 100).rounded() / 100))
+            },
             set: { newValue in
-                let clamped = min(1, max(0, newValue))
-                settings.update { $0.vadThreshold = 0.85 - clamped * 0.7 }
+                let clamped = min(1, max(0, (newValue * 100).rounded() / 100))
+                let threshold = 0.85 - clamped * 0.7
+                guard abs(settings.value.vadThreshold - threshold) > 0.0001 else { return }
+                settings.update { $0.vadThreshold = threshold }
             }
+        )
+    }
+
+    private var sensitivityPercent: Binding<Int> {
+        Binding(
+            get: { Int((sensitivity.wrappedValue * 100).rounded()) },
+            set: { sensitivity.wrappedValue = Double($0) / 100 }
         )
     }
 
@@ -302,6 +328,86 @@ struct SettingsPage: View {
                 Task { await model.activate(newValue) }
             }
         )
+    }
+
+    private var previewStyle: SubtitleStyle {
+        SubtitleStyle(
+            fontSize: settings.value.subtitleFontSize,
+            opacity: settings.value.subtitleOpacity,
+            lineLimit: settings.value.subtitleLines,
+            widthPercent: settings.value.subtitleWidth,
+            fit: settings.value.subtitleFit)
+    }
+
+    private var fontSlider: Binding<Double> {
+        Binding(
+            get: { min(40, max(14, settings.value.subtitleFontSize.rounded())) },
+            set: { newValue in
+                let rounded = min(40, max(14, newValue.rounded()))
+                guard settings.value.subtitleFontSize != rounded else { return }
+                settings.update { $0.subtitleFontSize = rounded }
+            }
+        )
+    }
+
+    private var fontPoints: Binding<Int> {
+        Binding(
+            get: { Int(fontSlider.wrappedValue.rounded()) },
+            set: { fontSlider.wrappedValue = Double($0) }
+        )
+    }
+
+    private var opacitySlider: Binding<Double> {
+        Binding(
+            get: { min(1, max(0, (settings.value.subtitleOpacity * 100).rounded() / 100)) },
+            set: { newValue in
+                let stored = min(100, max(0, (newValue * 100).rounded())) / 100
+                guard abs(settings.value.subtitleOpacity - stored) > 0.0001 else { return }
+                settings.update { $0.subtitleOpacity = stored }
+            }
+        )
+    }
+
+    private var opacityPoints: Binding<Int> {
+        Binding(
+            get: { Int((opacitySlider.wrappedValue * 100).rounded()) },
+            set: { opacitySlider.wrappedValue = Double($0) / 100 }
+        )
+    }
+
+    private var widthSlider: Binding<Double> {
+        Binding(
+            get: { Double(min(80, max(30, settings.value.subtitleWidth))) },
+            set: { newValue in
+                let rounded = min(80, max(30, Int(newValue.rounded())))
+                guard settings.value.subtitleWidth != rounded else { return }
+                settings.update { $0.subtitleWidth = rounded }
+            }
+        )
+    }
+
+    private var widthPoints: Binding<Int> {
+        Binding(
+            get: { Int(widthSlider.wrappedValue.rounded()) },
+            set: { widthSlider.wrappedValue = Double($0) }
+        )
+    }
+
+    /// Дорожка 180 и колонка значения 64. Без `step`: иначе macOS рисует метки под ползунком.
+    private func valueSlider(
+        _ value: Binding<Double>,
+        in range: ClosedRange<Double>,
+        number: Binding<Int>,
+        numberRange: ClosedRange<Int>,
+        suffix: String
+    ) -> some View {
+        HStack(spacing: 10) {
+            Slider(value: value, in: range)
+                .tint(Palette.accent)
+                .frame(width: 180)
+            NumberField(value: number, range: numberRange, suffix: suffix)
+                .frame(width: 64)
+        }
     }
 
     private var hotKeyCaption: String {
@@ -325,8 +431,15 @@ struct SettingsPage: View {
         return "Запрещает любые сетевые запросы"
     }
 
-    // NSSegmentedControl paints the selected segment with the system accent; a neutral bezel matches the mockup.
-    private let segmentSelected = Color(red: 0x63 / 255, green: 0x63 / 255, blue: 0x66 / 255)
+    private var modelLockedReason: String? {
+        if model.isRecording { return "Запись идёт: модель сменится после остановки." }
+        if model.isBusy { return "Сейчас модель нельзя сменить." }
+        return nil
+    }
+
+    private var modelCaption: String {
+        modelLockedReason ?? "Управление моделями — в разделе «Модели»"
+    }
 
     private var divider: some View {
         Divider().overlay(Palette.border)
@@ -416,12 +529,106 @@ struct SettingsPage: View {
     }
 
     private func rulesWord(_ count: Int) -> String {
-        let mod10 = count % 10
-        let mod100 = count % 100
-        if (11...14).contains(mod100) { return "замен" }
-        if mod10 == 1 { return "замена" }
-        if (2...4).contains(mod10) { return "замены" }
-        return "замен"
+        HistoryFormat.plural(count, one: "замена", few: "замены", many: "замен")
+    }
+}
+
+private struct MenuField<T: Hashable>: View {
+    var selection: Binding<T>
+    var options: [(T, String)]
+
+    var body: some View {
+        let current = options.first { $0.0 == selection.wrappedValue }?.1 ?? ""
+        Menu {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                Button(option.1) { selection.wrappedValue = option.0 }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(current)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Palette.secondary)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+            .background(Palette.field, in: RoundedRectangle(cornerRadius: 6))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+}
+
+private struct FieldButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Palette.text)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 28)
+            .contentShape(Rectangle())
+            .background(Palette.field, in: RoundedRectangle(cornerRadius: 6))
+            .opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+private struct NumberField: View {
+    var value: Binding<Int>
+    var range: ClosedRange<Int>
+    var suffix: String
+
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            TextField("", text: $text)
+                .focused($focused)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Palette.text)
+                .multilineTextAlignment(.trailing)
+                .frame(maxWidth: .infinity)
+                .onSubmit { commit() }
+            Text(suffix)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Palette.text)
+                .fixedSize()
+        }
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .trailing)
+        .contentShape(Rectangle())
+        .background(Palette.field, in: RoundedRectangle(cornerRadius: 6))
+        .onAppear { sync() }
+        .onChange(of: value.wrappedValue) { _, _ in
+            if !focused { sync() }
+        }
+        .onChange(of: focused) { _, on in
+            if !on { commit() }
+        }
+    }
+
+    private func sync() {
+        text = String(value.wrappedValue)
+    }
+
+    private func commit() {
+        let digits = text.filter(\.isNumber)
+        guard let number = Int(digits) else {
+            sync()
+            return
+        }
+        let clamped = min(range.upperBound, max(range.lowerBound, number))
+        if clamped != value.wrappedValue {
+            value.wrappedValue = clamped
+        }
+        text = String(clamped)
     }
 }
 
@@ -458,8 +665,10 @@ private struct GlossarySheet: View {
                                 rules.remove(at: index)
                             } label: {
                                 Image(systemName: "minus.circle")
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.plain)
                         }
                     }
                 }

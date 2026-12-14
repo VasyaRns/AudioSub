@@ -65,6 +65,8 @@ struct SettingsDocument: Codable, Equatable {
     var applicationIds: [String] = []
     var preventSleep: Bool = true
     var pauseOnSilence: Bool = true
+    /// Финалы короче 0,4 с или короче двух символов не пишутся в файл и базу.
+    var dropShortPhrases: Bool = true
     var hotkey: HotKeyCombo? = .startStop
     var vadThreshold: Double = 0.5
     var glossary: [GlossaryRule] = []
@@ -74,6 +76,10 @@ struct SettingsDocument: Codable, Equatable {
     var subtitleFontSize: Double = 22
     var subtitleOpacity: Double = 0.7
     var subtitleLines: Int = 2
+    /// Ширина окна субтитров в процентах ширины экрана.
+    var subtitleWidth: Int = 50
+    /// Уменьшать шрифт, если текст не умещается: не ниже 70 % выбранного и не ниже 12 пт.
+    var subtitleFit: Bool = false
     var offline: Bool = false
     var launchAtLogin: Bool = false
 
@@ -82,6 +88,7 @@ struct SettingsDocument: Codable, Equatable {
         case applicationIds = "application_ids"
         case preventSleep = "prevent_sleep"
         case pauseOnSilence = "pause_on_silence"
+        case dropShortPhrases = "drop_short_phrases"
         case hotkey
         case vadThreshold = "vad_threshold"
         case glossary
@@ -91,6 +98,8 @@ struct SettingsDocument: Codable, Equatable {
         case subtitleFontSize = "subtitle_font_size"
         case subtitleOpacity = "subtitle_opacity"
         case subtitleLines = "subtitle_lines"
+        case subtitleWidth = "subtitle_width"
+        case subtitleFit = "subtitle_fit"
         case offline
         case launchAtLogin = "launch_at_login"
     }
@@ -122,7 +131,29 @@ struct SettingsDocument: Codable, Equatable {
     }
 
     static func decode(_ data: Data) throws -> SettingsDocument {
-        try JSONDecoder().decode(SettingsDocument.self, from: data)
+        // Старый файл без ширины и подгонки не должен обнулять остальные поля.
+        let object = try JSONSerialization.jsonObject(with: data)
+        guard var fields = object as? [String: Any] else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Настройки должны быть объектом"))
+        }
+        var payload = data
+        var filled = false
+        if fields["subtitle_width"] == nil {
+            fields["subtitle_width"] = 50
+            filled = true
+        }
+        if fields["subtitle_fit"] == nil {
+            fields["subtitle_fit"] = false
+            filled = true
+        }
+        if fields["drop_short_phrases"] == nil {
+            fields["drop_short_phrases"] = true
+            filled = true
+        }
+        if filled {
+            payload = try JSONSerialization.data(withJSONObject: fields)
+        }
+        return try JSONDecoder().decode(SettingsDocument.self, from: payload)
     }
 
     static func encode(_ document: SettingsDocument) throws -> Data {
@@ -261,6 +292,7 @@ final class AppSettings: ObservableObject {
     }
 
     private func applyLocal() {
+        normalizeOverlay()
         if !hotKeySuspended, !registeredHotKey || registered != value.hotkey {
             hotKeyError = GlobalHotKey.shared.register(value.hotkey)
             registered = value.hotkey
@@ -272,6 +304,18 @@ final class AppSettings: ObservableObject {
         }
         SubtitlesFolder.url = folderURL
         onChange?()
+    }
+
+    /// Ползунки 14–40 и 30–80. Старый файл с размером 12…48 не должен уезжать за край слайдера.
+    private func normalizeOverlay() {
+        let font = min(40, max(14, value.subtitleFontSize.rounded()))
+        if value.subtitleFontSize != font { value.subtitleFontSize = font }
+        let lines = min(3, max(1, value.subtitleLines))
+        if value.subtitleLines != lines { value.subtitleLines = lines }
+        let width = min(80, max(30, value.subtitleWidth))
+        if value.subtitleWidth != width { value.subtitleWidth = width }
+        let opacity = min(1, max(0, value.subtitleOpacity))
+        if value.subtitleOpacity != opacity { value.subtitleOpacity = opacity }
     }
 
     private func applyLogin(_ enabled: Bool) {

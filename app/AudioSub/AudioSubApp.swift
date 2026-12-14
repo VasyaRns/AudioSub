@@ -47,8 +47,14 @@ final class CaptureModel: ObservableObject {
     private var connection = 0
     /// Время перезапусков за последнюю минуту.
     private var restarts: [Date] = []
+    /// Сколько раз подряд сборка в /health не совпала с файлом. Дальше не крутим перезапуск.
+    private var buildRestarts = 0
     /// Последняя распознанная фраза этой сессии. Панель показывает её в карточке «Сейчас».
     @Published private(set) var liveLine = ""
+    /// Ещё не закрытая гипотеза. История рисует её серым, в файл она не попадает.
+    @Published private(set) var livePartial = ""
+    /// Финал уже в базе: история перечитывает сессию, не дожидаясь опроса раз в 2 с.
+    @Published private(set) var savedPhraseTick = 0
     /// Последняя завершённая сессия для карточки панели в покое.
     @Published private(set) var lastSession: ServiceSession?
     /// Панель просит открыть окно на этом разделе. Окно применяет значение и сбрасывает его.
@@ -120,6 +126,7 @@ final class CaptureModel: ObservableObject {
         }
         settings.loadFromDisk()
         StatusBarQuitMenu.shared.watch(self)
+        Task { await self.watchServiceBuild() }
         let defaults = UserDefaults.standard
         guard defaults.object(forKey: SettingsKey.serviceDirectory) == nil else { return }
         let root = ProcessInfo.processInfo.environment["AUDIOSUB_ROOT"] ?? ""
@@ -248,6 +255,7 @@ final class CaptureModel: ObservableObject {
         phase = .startingLive
         recordingStarted = recordingStarted ?? Date()
         liveLine = ""
+        livePartial = ""
         liveFailure = nil
         startCancelled = false
         droppedSeconds = 0
@@ -331,14 +339,20 @@ final class CaptureModel: ObservableObject {
     }
 
     private func received(_ subtitle: Subtitle) {
+        if subtitle.partial {
+            livePartial = subtitle.text
+            if !subtitle.text.isEmpty {
+                liveLine = subtitle.text
+            }
+            subtitlePanel.showPartial(subtitle.text)
+            return
+        }
+        livePartial = ""
         if !subtitle.text.isEmpty {
             liveLine = subtitle.text
+            savedPhraseTick += 1
         }
-        if subtitle.partial {
-            subtitlePanel.showPartial(subtitle.text)
-        } else {
-            subtitlePanel.append(subtitle.text)
-        }
+        subtitlePanel.append(subtitle.text)
     }
 
     /// Первая запись списка — самая новая: сервис сортирует по `started_at DESC`.
@@ -348,6 +362,36 @@ final class CaptureModel: ObservableObject {
         let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
         if let sessions = try? await api.sessions(from: nil, to: nil) {
             lastSession = sessions.first
+        }
+    }
+
+    /// Раз в две секунды сверяет `build` из /health с `build_id.py` на диске. Чужой процесс перезапускается.
+    private func watchServiceBuild() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard let endpoint else { continue }
+            let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
+            guard let health = try? await api.health() else { continue }
+            await adoptBuild(health.build)
+        }
+    }
+
+    private func adoptBuild(_ reported: String?) async {
+        guard let expected = ServiceBuild.expected(at: serviceLocation()) else { return }
+        guard reported != expected else {
+            buildRestarts = 0
+            return
+        }
+        guard buildRestarts < 2 else { return }
+        buildRestarts += 1
+        switch phase {
+        case .live:
+            await restartService(after: "Сборка сервиса устарела: нужна \(expected)")
+        case .startingLive, .restarting, .stopping, .installing:
+            break
+        default:
+            restartServiceIfIdle()
+            await prepareService()
         }
     }
 
@@ -527,6 +571,7 @@ final class CaptureModel: ObservableObject {
         subtitlePanel.hide()
         recordingStarted = nil
         liveLine = ""
+        livePartial = ""
         meter = Array(repeating: CGFloat(0.15), count: 20)
         levels = meter
         if let noSleep {
@@ -537,7 +582,12 @@ final class CaptureModel: ObservableObject {
 
     func applyOverlay() {
         let value = AppSettings.shared.value
-        subtitlePanel.apply(fontSize: value.subtitleFontSize, opacity: value.subtitleOpacity, lines: value.subtitleLines)
+        subtitlePanel.apply(
+            fontSize: value.subtitleFontSize,
+            opacity: value.subtitleOpacity,
+            lines: value.subtitleLines,
+            widthPercent: value.subtitleWidth,
+            fit: value.subtitleFit)
     }
 
     func toggleFromHotKey() async {
@@ -867,6 +917,7 @@ private struct PanelView: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 44)
+                .contentShape(Rectangle())
                 .background(model.isRecording ? Palette.stop : Palette.accent, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
@@ -896,12 +947,16 @@ private struct PanelView: View {
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
             if case .failed(_, true) = model.phase, !model.isRecording {
-                Button("Открыть настройки") {
+                Button {
                     model.openSettings()
+                } label: {
+                    Text("Открыть настройки")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Palette.accent)
+                        .frame(minHeight: 28, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Palette.accent)
+                .buttonStyle(.plain)
             }
         }
         .padding([.horizontal, .top], 12)
@@ -911,12 +966,20 @@ private struct PanelView: View {
     }
 
     private var modelRow: some View {
-        HStack(spacing: 8) {
-            Text("Модель")
-                .font(.system(size: 13.5))
-                .foregroundStyle(Palette.secondary)
-            Spacer(minLength: 8)
-            modelMenu
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 8) {
+                Text("Модель")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(Palette.secondary)
+                Spacer(minLength: 8)
+                modelMenu
+            }
+            if model.isRecording {
+                Text("Запись идёт: модель сменится после остановки")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.tertiary)
+                    .multilineTextAlignment(.trailing)
+            }
         }
     }
 
@@ -939,7 +1002,8 @@ private struct PanelView: View {
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
-            .disabled(model.isBusy)
+            .allowsHitTesting(!model.isBusy)
+            .opacity(model.isBusy && !model.isRecording ? 0.45 : 1)
         }
     }
 
@@ -971,8 +1035,8 @@ private struct PanelView: View {
                 }
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Palette.text)
-                .frame(maxWidth: .infinity)
-                .frame(height: 34)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .contentShape(Rectangle())
                 .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
@@ -991,6 +1055,7 @@ private struct PanelView: View {
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Palette.text)
                 .frame(width: 34, height: 34)
+                .contentShape(Rectangle())
                 .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
@@ -1030,7 +1095,7 @@ private struct PanelView: View {
         guard let session = model.lastSession else { return "Записей пока нет" }
         let time = HistoryFormat.clock(session.startedAt, seconds: false)
         let duration = HistoryFormat.duration(session.durationS)
-        let words = HistoryFormat.countText(session.words, one: "слово", few: "слова", many: "слов")
+        let words = HistoryFormat.wordCount(session.words)
         return "\(time) · \(duration) · \(words)"
     }
 

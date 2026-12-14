@@ -32,6 +32,8 @@ final class HistoryStore: ObservableObject {
     @Published var listFailed = false
     @Published var selectedID: String?
     @Published var mode = ReaderMode.feed
+    /// Лента склеивает фразы в абзацы. «Построчно» оставляет прежний вид, файл не меняется.
+    @Published var paragraphs = true
     @Published var matchIndex = 0
     @Published private(set) var committedQuery = ""
 
@@ -332,7 +334,7 @@ struct HistoryList: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .controlSize(.small)
+            .frame(maxWidth: .infinity, minHeight: 28)
             if store.searchFailed {
                 Text("Поиск недоступен")
                     .font(.system(size: 11, weight: .medium))
@@ -450,7 +452,8 @@ struct HistoryList: View {
                 }
             }
             .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .contentShape(Rectangle())
             .background(selected ? Palette.accent.opacity(0.2) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
             .overlay {
                 if selected {
@@ -458,7 +461,6 @@ struct HistoryList: View {
                         .strokeBorder(Palette.accent.opacity(0.7), lineWidth: 1)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -472,7 +474,9 @@ struct HistoryList: View {
 
 struct HistoryReader: View {
     @ObservedObject var store: HistoryStore
+    var livePartial: String
     @State private var focus = TranscriptFocus()
+    @State private var followTail = true
 
     var body: some View {
         Group {
@@ -499,6 +503,9 @@ struct HistoryReader: View {
         .onChange(of: store.mode) { _, _ in
             Task { await store.loadRawIfNeeded() }
         }
+        .onChange(of: store.selectedID) { _, _ in
+            followTail = true
+        }
     }
 
     private func reader(_ detail: ServiceSessionDetail) -> some View {
@@ -508,10 +515,13 @@ struct HistoryReader: View {
             startedAt: detail.session.startedAt)
         let query = store.searching ? store.committedQuery : ""
         let textReady = store.mode == .feed || !store.rawText.isEmpty
+        let hypothesis = detail.session.active ? livePartial.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         let draft = TranscriptDocument.make(
             detail: detail,
             raw: store.rawText,
             mode: store.mode,
+            paragraphs: store.paragraphs,
+            draft: hypothesis,
             query: query,
             current: store.matchIndex)
         let count = textReady
@@ -520,7 +530,15 @@ struct HistoryReader: View {
         let index = clampedIndex(count: count)
         let shown = store.matchIndex == index
             ? draft
-            : TranscriptDocument.make(detail: detail, raw: store.rawText, mode: store.mode, query: query, current: index)
+            : TranscriptDocument.make(
+                detail: detail,
+                raw: store.rawText,
+                mode: store.mode,
+                paragraphs: store.paragraphs,
+                draft: hypothesis,
+                query: query,
+                current: index)
+        let pinToEnd = detail.session.active && followTail && !store.searching
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -528,6 +546,11 @@ struct HistoryReader: View {
                         .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(Palette.text)
                         .lineLimit(2)
+                    if detail.session.active {
+                        Text("● Идёт запись")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Palette.stop)
+                    }
                     if let subtitle = heading.subtitle {
                         Text(subtitle)
                             .font(.system(size: 13))
@@ -545,9 +568,19 @@ struct HistoryReader: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .controlSize(.small)
                 .fixedSize()
-                .help("Лента или исходный markdown-файл")
+                .frame(minHeight: 28)
+                .help("Лента или исходный markdown")
+                Picker("Абзацы", selection: $store.paragraphs) {
+                    Text("Абзацы").tag(true)
+                    Text("Построчно").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .frame(minHeight: 28)
+                .disabled(store.mode != .feed)
+                .help("Абзацы только на экране. Файл и SRT остаются по фразам")
             }
             if store.searching {
                 matchBar(count: count, index: index)
@@ -555,17 +588,35 @@ struct HistoryReader: View {
             if store.mode == .raw && store.rawText.isEmpty {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if detail.phrases.isEmpty && store.mode == .feed {
+            } else if detail.phrases.isEmpty && store.mode == .feed && hypothesis.isEmpty {
                 Text("В записи пока нет фраз")
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
-                TranscriptView(
-                    text: shown.text,
-                    scrollToken: "\(detail.session.id)-\(store.mode.rawValue)-\(index)-\(store.committedQuery)",
-                    scrollTo: count > 0 ? shown.ranges[index] : nil,
-                    focus: focus)
+                ZStack(alignment: .bottom) {
+                    TranscriptView(
+                        text: shown.text,
+                        scrollToken: "\(detail.session.id)-\(store.mode.rawValue)-\(store.paragraphs)-\(index)-\(store.committedQuery)",
+                        scrollTo: count > 0 ? shown.ranges[index] : nil,
+                        pinToEnd: pinToEnd,
+                        onLeaveTail: { followTail = false },
+                        focus: focus)
+                    if detail.session.active && !followTail {
+                        Button {
+                            followTail = true
+                        } label: {
+                            Text("К концу ↓")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Palette.text)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 28)
+                                .background(Palette.field, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.bottom, 8)
+                    }
+                }
             }
         }
         .padding(.horizontal, 24)
@@ -584,17 +635,10 @@ struct HistoryReader: View {
                 Button("Текст") { export(.text, detail: detail) }
                 Button("SubRip") { export(.srt, detail: detail) }
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "square.and.arrow.down")
-                    Text("Экспорт")
-                }
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Palette.text)
-                .padding(.horizontal, 12)
-                .frame(height: 32)
-                .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+                ReaderLabel(title: "Экспорт", systemImage: "square.and.arrow.down")
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
             Button {
@@ -604,6 +648,7 @@ struct HistoryReader: View {
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(Palette.text)
                     .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
                     .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
@@ -615,8 +660,8 @@ struct HistoryReader: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 HistoryChip(text: HistoryFormat.duration(session.durationS))
-                HistoryChip(text: HistoryFormat.countText(session.phrases, one: "фраза", few: "фразы", many: "фраз"))
-                HistoryChip(text: HistoryFormat.countText(session.words, one: "слово", few: "слова", many: "слов"))
+                HistoryChip(text: HistoryFormat.phraseCount(session.phrases))
+                HistoryChip(text: HistoryFormat.wordCount(session.words))
                 HistoryChip(text: HistoryFormat.wordsPerMinute(words: session.words, durationS: session.durationS))
                 if let model = HistoryFormat.modelTitle(session.modelId) {
                     HistoryChip(text: model)
@@ -642,7 +687,8 @@ struct HistoryReader: View {
                 store.matchIndex = max(0, index - 1)
             } label: {
                 Image(systemName: "chevron.up")
-                    .frame(width: 16, height: 16)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(count == 0 || index <= 0)
@@ -651,7 +697,8 @@ struct HistoryReader: View {
                 store.matchIndex = min(count - 1, index + 1)
             } label: {
                 Image(systemName: "chevron.down")
-                    .frame(width: 16, height: 16)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(count == 0 || index >= count - 1)
@@ -670,11 +717,22 @@ struct HistoryReader: View {
     }
 
     private func copy(_ detail: ServiceSessionDetail) {
-        let text = focus.selectedText() ?? HistoryFormat.plainText(detail.phrases.map(\.text))
+        let text = focus.selectedText() ?? copiedBody(detail)
         guard !text.isEmpty else { return }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+    }
+
+    /// Выделение копируется как есть. Без него абзацы склеиваются, построчный вид остаётся по фразе.
+    private func copiedBody(_ detail: ServiceSessionDetail) -> String {
+        guard store.mode == .feed, store.paragraphs else {
+            return HistoryFormat.plainText(detail.phrases.map(\.text))
+        }
+        let lines = detail.phrases.map {
+            FeedPhrase(startMs: $0.startMs, endMs: $0.endMs, ts: $0.ts, text: $0.text)
+        }
+        return HistoryFormat.paragraphText(HistoryFormat.paragraphs(lines))
     }
 
     private func reveal(_ id: String) {
@@ -745,6 +803,24 @@ private struct HistoryChip: View {
     }
 }
 
+private struct ReaderLabel: View {
+    var title: String
+    var systemImage: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+            Text(title)
+        }
+        .font(.system(size: 13, weight: .medium))
+        .foregroundStyle(Palette.text)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 28)
+        .contentShape(Rectangle())
+        .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
 private struct ReaderButton: View {
     var title: String
     var systemImage: String
@@ -752,15 +828,7 @@ private struct ReaderButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: systemImage)
-                Text(title)
-            }
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(Palette.text)
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+            ReaderLabel(title: title, systemImage: systemImage)
         }
         .buttonStyle(.plain)
     }
@@ -774,31 +842,54 @@ private struct TranscriptDocument {
         detail: ServiceSessionDetail,
         raw: String,
         mode: ReaderMode,
+        paragraphs: Bool,
+        draft: String,
         query: String,
         current: Int
     ) -> TranscriptDocument {
         switch mode {
         case .feed:
-            return feed(detail.phrases, query: query, current: current)
+            return feed(detail.phrases, paragraphs: paragraphs, draft: draft, query: query, current: current)
         case .raw:
             return source(raw, query: query, current: current)
         }
     }
 
-    private static func feed(_ phrases: [ServicePhrase], query: String, current: Int) -> TranscriptDocument {
+    private static func feed(
+        _ phrases: [ServicePhrase],
+        paragraphs: Bool,
+        draft: String,
+        query: String,
+        current: Int
+    ) -> TranscriptDocument {
+        let lines = phrases.map { FeedPhrase(startMs: $0.startMs, endMs: $0.endMs, ts: $0.ts, text: $0.text) }
+        let groups = paragraphs ? HistoryFormat.paragraphs(lines) : lines.map { [$0] }
         let result = NSMutableAttributedString()
         var ranges: [NSRange] = []
         let style = feedStyle()
-        for phrase in phrases {
-            let time = HistoryFormat.clock(phrase.ts, seconds: true)
+        for group in groups {
+            guard let first = group.first else { continue }
+            let time = HistoryFormat.clock(first.ts, seconds: true)
             append(result, "\(time)\t", font: timeFont, color: Ink.secondary, style: style)
             let bodyStart = result.length
-            append(result, phrase.text + "\n", font: bodyFont, color: Ink.text, style: style)
+            var body = ""
+            var pieces: [(text: String, at: Int)] = []
+            for phrase in group {
+                if !body.isEmpty { body += " " }
+                pieces.append((phrase.text, (body as NSString).length))
+                body += phrase.text
+            }
+            append(result, body + "\n", font: bodyFont, color: Ink.text, style: style)
             if !query.isEmpty {
-                for range in MatchSpans.spans(in: phrase.text, query: query).ranges {
-                    ranges.append(shift(range, in: phrase.text, by: bodyStart))
+                for piece in pieces {
+                    for range in MatchSpans.spans(in: piece.text, query: query).ranges {
+                        ranges.append(shift(range, in: piece.text, by: bodyStart + piece.at))
+                    }
                 }
             }
+        }
+        if !draft.isEmpty {
+            append(result, "\t" + draft + "\n", font: bodyFont, color: Ink.secondary, style: style)
         }
         paint(result, ranges: ranges, current: current)
         return TranscriptDocument(text: result, ranges: ranges)
@@ -975,10 +1066,21 @@ final class TranscriptFocus {
     }
 }
 
+private final class TailScroll: NSScrollView {
+    var onUserScroll: (() -> Void)?
+
+    override func scrollWheel(with event: NSEvent) {
+        super.scrollWheel(with: event)
+        onUserScroll?()
+    }
+}
+
 private struct TranscriptView: NSViewRepresentable {
     var text: NSAttributedString
     var scrollToken: String
     var scrollTo: NSRange?
+    var pinToEnd: Bool
+    var onLeaveTail: () -> Void
     var focus: TranscriptFocus
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -1004,28 +1106,46 @@ private struct TranscriptView: NSViewRepresentable {
         textView.minSize = .zero
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
 
-        let scroll = NSScrollView()
+        let scroll = TailScroll()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         scroll.documentView = textView
+        let coordinator = context.coordinator
+        scroll.onUserScroll = { [weak coordinator] in
+            coordinator?.noteUser(scroll)
+        }
+        coordinator.observer = NotificationCenter.default.addObserver(
+            forName: NSScrollView.didLiveScrollNotification,
+            object: scroll,
+            queue: .main
+        ) { [weak coordinator] _ in
+            coordinator?.noteUser(scroll)
+        }
         focus.textView = textView
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let textView = scroll.documentView as? NSTextView else { return }
+        let coordinator = context.coordinator
+        coordinator.onLeaveTail = onLeaveTail
+        coordinator.pinning = pinToEnd
         focus.textView = textView
         let width = scroll.contentSize.width
-        let needsScroll = context.coordinator.token != scrollToken || (context.coordinator.width == 0 && width > 0)
-        context.coordinator.width = width
+        let needsScroll = coordinator.token != scrollToken || (coordinator.width == 0 && width > 0)
+        coordinator.width = width
         if width > 0 {
             textView.frame.size.width = width
             textView.textContainer?.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
         }
+        let textChanged = !textView.attributedString().isEqual(to: text)
         let samePlace = !needsScroll
-        if !textView.attributedString().isEqual(to: text) {
+        if pinToEnd && (textChanged || !coordinator.wasPinning) {
+            coordinator.programmatic = true
+        }
+        if textChanged {
             let selected = textView.selectedRange()
             let origin = scroll.contentView.bounds.origin
             textView.textStorage?.setAttributedString(text)
@@ -1033,26 +1153,69 @@ private struct TranscriptView: NSViewRepresentable {
             if selected.location != NSNotFound, NSMaxRange(selected) <= length {
                 textView.setSelectedRange(selected)
             }
-            if samePlace {
+            if samePlace && !pinToEnd {
                 scroll.contentView.scroll(to: origin)
                 scroll.reflectScrolledClipView(scroll.contentView)
             }
         }
-        guard needsScroll else { return }
-        context.coordinator.token = scrollToken
-        guard let scrollTo else {
-            scroll.contentView.scroll(to: .zero)
-            scroll.reflectScrolledClipView(scroll.contentView)
-            return
+        if pinToEnd && (textChanged || !coordinator.wasPinning) {
+            pin(scroll, textView: textView)
+            DispatchQueue.main.async { [weak coordinator] in
+                coordinator?.programmatic = false
+            }
+        } else if needsScroll {
+            coordinator.token = scrollToken
+            guard let scrollTo else {
+                scroll.contentView.scroll(to: .zero)
+                scroll.reflectScrolledClipView(scroll.contentView)
+                coordinator.wasPinning = pinToEnd
+                return
+            }
+            if let container = textView.textContainer {
+                textView.layoutManager?.ensureLayout(for: container)
+            }
+            textView.scrollRangeToVisible(scrollTo)
         }
+        coordinator.wasPinning = pinToEnd
+        if needsScroll {
+            coordinator.token = scrollToken
+        }
+    }
+
+    private func pin(_ scroll: NSScrollView, textView: NSTextView) {
         if let container = textView.textContainer {
             textView.layoutManager?.ensureLayout(for: container)
         }
-        textView.scrollRangeToVisible(scrollTo)
+        let clip = scroll.contentView
+        let height = scroll.documentView?.frame.height ?? 0
+        let origin = NSPoint(x: 0, y: max(0, height - clip.bounds.height))
+        clip.scroll(to: origin)
+        scroll.reflectScrolledClipView(clip)
     }
 
     final class Coordinator {
         var token: String?
         var width: CGFloat = 0
+        var programmatic = false
+        var pinning = false
+        var wasPinning = false
+        var onLeaveTail: () -> Void = {}
+        var observer: NSObjectProtocol?
+
+        func noteUser(_ scroll: NSScrollView) {
+            guard pinning, !programmatic else { return }
+            guard let doc = scroll.documentView else { return }
+            let visible = scroll.contentView.bounds
+            if doc.frame.height <= visible.height + 1 { return }
+            if doc.frame.maxY - visible.maxY > 48 {
+                onLeaveTail()
+            }
+        }
+
+        deinit {
+            if let observer {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
     }
 }

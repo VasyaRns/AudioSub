@@ -67,6 +67,7 @@ def fake_load(monkeypatch):
                 "path": Path(path),
                 "quantization": quantization,
                 "providers": list(providers) if providers is not None else None,
+                "sess_options": kwargs.get("sess_options"),
             }
         )
         return FakeModel()
@@ -206,6 +207,15 @@ def test_add_slug_and_single_entry(registry, tmp_path, fake_load):
     assert fake_load[0]["model"] == "gigaam-v3-e2e-ctc"
     assert fake_load[0]["quantization"] == "int8"
     assert fake_load[0]["providers"] == ["CPUExecutionProvider"]
+    import onnxruntime as rt
+
+    from service.backends.onnx_asr import ASR_INTRA_OP_THREADS
+
+    options = fake_load[0]["sess_options"]
+    assert options.intra_op_num_threads == ASR_INTRA_OP_THREADS
+    assert options.inter_op_num_threads == 1
+    assert options.execution_mode == rt.ExecutionMode.ORT_SEQUENTIAL
+    assert options.get_session_config_entry("session.intra_op.allow_spinning") == "0"
 
     code, again, _ = invoke(
         ["models", "add", "--path", str(folder), "--model", "gigaam-v3-e2e-ctc", "--json"]

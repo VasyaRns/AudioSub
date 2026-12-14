@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import SwiftUI
 
 enum Palette {
@@ -49,6 +50,8 @@ struct MainWindow: View {
     @State private var section = AppSection.dashboard
     @State private var health: ServiceHealth?
     @State private var stats: ServiceStats?
+    /// Окно между опросами, тот же user+system, что у сервиса. Первые 2 с ещё не с чем сравнить.
+    @State private var appCPU: Double?
     /// Макет не прячет сайдбар. Если колонка всё же свернётся, возвращаем её.
     @State private var columnVisibility = NavigationSplitViewVisibility.all
 
@@ -78,6 +81,9 @@ struct MainWindow: View {
             if value == .detailOnly {
                 columnVisibility = .all
             }
+        }
+        .onChange(of: model.savedPhraseTick) { _, _ in
+            Task { await history.reload() }
         }
     }
 
@@ -124,9 +130,9 @@ struct MainWindow: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 10)
-                    .frame(height: 30)
-                    .background(selected ? Palette.selected : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                    .frame(maxWidth: .infinity, minHeight: 28)
                     .contentShape(Rectangle())
+                    .background(selected ? Palette.selected : Color.clear, in: RoundedRectangle(cornerRadius: 7))
                 }
                 .buttonStyle(.plain)
             }
@@ -154,7 +160,8 @@ struct MainWindow: View {
             Text(serviceDetail)
                 .font(.system(size: 11))
                 .foregroundStyle(Palette.tertiary)
-                .lineLimit(1)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -171,7 +178,7 @@ struct MainWindow: View {
                     HistoryList(store: history)
                         .frame(width: 276)
                     Divider()
-                    HistoryReader(store: history)
+                    HistoryReader(store: history, livePartial: model.livePartial)
                 }
             case .models:
                 ModelsPage(model: model)
@@ -189,7 +196,9 @@ struct MainWindow: View {
 
     private var serviceDetail: String {
         if let health, let cpu = health.cpuPercent, let memory = health.memoryBytes {
-            return "CPU \(Int(cpu.rounded()))% · ОЗУ \(formatBytes(memory))"
+            let service = Int(cpu.rounded())
+            let app = appCPU.map { "Приложение \(Int($0.rounded()))%" } ?? "Приложение —"
+            return "Сервис: \(service)% ядра · \(app) · ОЗУ \(formatBytes(memory))"
         }
         if let problem = model.serviceProblem {
             return problem
@@ -210,6 +219,7 @@ struct MainWindow: View {
 
     private func poll() async {
         while !Task.isCancelled {
+            appCPU = AppCPU.sample()
             await model.prepareService()
             if let endpoint = model.endpoint {
                 let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
@@ -295,7 +305,8 @@ private struct DashboardPage: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
-                        .frame(height: 32)
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
                         .background(recording ? Palette.stop : Palette.accent, in: RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.plain)
@@ -321,7 +332,7 @@ private struct DashboardPage: View {
 
     private var statRow: some View {
         HStack(spacing: 14) {
-            StatTile(title: "Сегодня", value: formatDuration(stats?.today.durationS ?? 0), caption: deltaCaption)
+            StatTile(title: "Сегодня", value: HistoryFormat.duration(stats?.today.durationS ?? 0), caption: deltaCaption)
             StatTile(title: "Фраз", value: grouped(stats?.today.phrases ?? 0), caption: sessionsCaption(stats?.today.sessions ?? 0))
             StatTile(title: "Слов", value: grouped(stats?.today.words ?? 0), caption: rateCaption)
             StatTile(title: "Задержка", value: formatDelay(stats?.latencyMs.p50), caption: p95Caption)
@@ -422,15 +433,15 @@ private struct DashboardPage: View {
     private var deltaCaption: String {
         let delta = ((stats?.today.durationS ?? 0) - (stats?.yesterday.durationS ?? 0)) / 60
         if delta == 0 { return "как вчера" }
-        if delta > 0 { return "+\(delta) мин ко вчера" }
-        return "−\(abs(delta)) мин ко вчера"
+        let minutes = HistoryFormat.minuteCount(abs(delta))
+        if delta > 0 { return "+\(minutes) ко вчера" }
+        return "−\(minutes) ко вчера"
     }
 
     private var rateCaption: String {
         let seconds = stats?.today.durationS ?? 0
         guard seconds > 0 else { return "—" }
-        let rate = Int((Double(stats?.today.words ?? 0) / (Double(seconds) / 60)).rounded())
-        return "≈ \(rate) слов/мин"
+        return "≈ \(HistoryFormat.speechRate(words: stats?.today.words ?? 0, durationS: seconds))"
     }
 
     private var p95Caption: String {
@@ -530,16 +541,6 @@ private struct CheckRow: View {
     }
 }
 
-private func formatDuration(_ seconds: Int) -> String {
-    if seconds < 60 { return "\(seconds) с" }
-    let minutes = seconds / 60
-    if minutes < 60 { return "\(minutes) м" }
-    let hours = minutes / 60
-    let rest = minutes % 60
-    if rest == 0 { return "\(hours) ч" }
-    return "\(hours) ч \(rest) м"
-}
-
 private func formatDelay(_ ms: Int?) -> String {
     guard let ms else { return "—" }
     let text = String(format: "%.1f", Double(ms) / 1000).replacingOccurrences(of: ".", with: ",")
@@ -563,17 +564,37 @@ private func grouped(_ value: Int) -> String {
 }
 
 private func sessionsCaption(_ count: Int) -> String {
-    let mod10 = count % 10
-    let mod100 = count % 100
-    let word: String
-    if (11...14).contains(mod100) {
-        word = "сессий"
-    } else if mod10 == 1 {
-        word = "сессию"
-    } else if (2...4).contains(mod10) {
-        word = "сессии"
-    } else {
-        word = "сессий"
+    HistoryFormat.forSessions(count)
+}
+
+/// Доля одного ядра у этого процесса: user+system между опросами, как Activity Monitor и /debug/threads.
+private enum AppCPU {
+    private static var mark: (time: TimeInterval, seconds: Double)?
+
+    static func sample() -> Double? {
+        let now = ProcessInfo.processInfo.systemUptime
+        let seconds = cpuSeconds()
+        defer { mark = (now, seconds) }
+        guard let mark else { return nil }
+        let elapsed = now - mark.time
+        guard elapsed >= 0.4 else { return nil }
+        return max(0, (seconds - mark.seconds) / elapsed * 100)
     }
-    return "за \(count) \(word)"
+
+    private static func cpuSeconds() -> Double {
+        var info = task_thread_times_info_data_t()
+        // Макрос TASK_THREAD_TIMES_INFO_COUNT в Swift недоступен: это число natural_t в структуре.
+        var count = mach_msg_type_number_t(MemoryLayout<task_thread_times_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_THREAD_TIMES_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return mark?.seconds ?? 0 }
+        return ticks(info.user_time) + ticks(info.system_time)
+    }
+
+    private static func ticks(_ value: time_value_t) -> Double {
+        Double(value.seconds) + Double(value.microseconds) / 1_000_000
+    }
 }

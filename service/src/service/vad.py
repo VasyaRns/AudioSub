@@ -1,3 +1,4 @@
+import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -15,6 +16,23 @@ CONTEXT = 64
 Probability = Callable[[np.ndarray], float]
 
 
+class _Trace:
+    """Счётчики только для --debug: сколько раз и как долго звали VAD."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.seconds = 0.0
+
+
+_TRACE = _Trace()
+# Сколько раз за процесс создана сессия ONNX, а не объект состояния.
+_SESSIONS = 0
+
+
+def trace_snapshot() -> tuple[int, float, int]:
+    return _TRACE.calls, _TRACE.seconds, _SESSIONS
+
+
 @dataclass(frozen=True)
 class Phrase:
     start: float
@@ -22,28 +40,70 @@ class Phrase:
     samples: np.ndarray
 
 
+class _Runtime:
+    """Одна сессия Silero на процесс. Состояние RNN живёт в SileroVad, не здесь."""
+
+    def __init__(self, path: Path) -> None:
+        global _SESSIONS
+        import onnxruntime as rt
+
+        from service.ort import cpu_session_options
+
+        try:
+            self.session = rt.InferenceSession(
+                str(path),
+                sess_options=cpu_session_options(intra_op_threads=1, inter_op_threads=1),
+                providers=["CPUExecutionProvider"],
+            )
+        except Exception as error:
+            raise ServiceError("vad_load_failed", f"Не удалось загрузить Silero VAD: {error}") from error
+        self.sample_rate = np.array(SAMPLE_RATE, dtype=np.int64)
+        _SESSIONS += 1
+
+
+_RUNTIMES: dict[Path, _Runtime] = {}
+
+
+def _runtime(path: Path) -> _Runtime:
+    key = path.resolve()
+    found = _RUNTIMES.get(key)
+    if found is None:
+        found = _Runtime(key)
+        _RUNTIMES[key] = found
+    return found
+
+
 class SileroVad:
     """Потоковый Silero: состояние RNN и контекст переносятся между шагами."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, trace: bool = False) -> None:
         if not path.is_file():
             raise ServiceError("vad_missing", f"Нет файла Silero VAD: {path}")
-        import onnxruntime as rt
-
-        try:
-            self._session = rt.InferenceSession(str(path), providers=["CPUExecutionProvider"])
-        except Exception as error:
-            raise ServiceError("vad_load_failed", f"Не удалось загрузить Silero VAD: {error}") from error
-        self._sample_rate = np.array(SAMPLE_RATE, dtype=np.int64)
+        self._runtime = _runtime(path)
         self._state = np.zeros((2, 1, 128), dtype=np.float32)
         self._context = np.zeros(CONTEXT, dtype=np.float32)
+        # Кадр модели — 64 сэмпла контекста и шаг 512. Буфер один на соединение, не на каждый вызов.
+        self._frame = np.zeros((1, CONTEXT + HOP), dtype=np.float32)
+        self._trace = trace
 
     def __call__(self, hop: np.ndarray) -> float:
-        frame = np.concatenate([self._context, hop])[np.newaxis, :]
-        output, self._state = self._session.run(
-            ["output", "stateN"], {"input": frame, "state": self._state, "sr": self._sample_rate}
+        if not self._trace:
+            return self._probability(hop)
+        started = time.perf_counter()
+        try:
+            return self._probability(hop)
+        finally:
+            _TRACE.calls += 1
+            _TRACE.seconds += time.perf_counter() - started
+
+    def _probability(self, hop: np.ndarray) -> float:
+        self._frame[0, :CONTEXT] = self._context
+        self._frame[0, CONTEXT:] = hop
+        output, self._state = self._runtime.session.run(
+            ["output", "stateN"],
+            {"input": self._frame, "state": self._state, "sr": self._runtime.sample_rate},
         )
-        self._context = hop[-CONTEXT:].copy()
+        self._context[:] = hop[-CONTEXT:]
         return float(output[0, 0])
 
 
@@ -107,12 +167,41 @@ class Segmenter:
     def open_audio(self) -> tuple[int, float, np.ndarray] | None:
         """Копия открытой фразы, если речи уже больше минимума. Состояние не меняет."""
 
+        span = self.open_span()
+        if span is None:
+            return None
+        _generation, start, _count = span
+        return _generation, start, self.copy_from(0)
+
+    def open_span(self) -> tuple[int, float, int] | None:
+        """Поколение, начало в секундах и длина в сэмплах. Без копии звука."""
+
         if not self._active or not self._hops:
             return None
-        audio = np.concatenate(self._hops)
-        if len(audio) < self._min_speech:
+        total = sum(len(hop) for hop in self._hops)
+        if total < self._min_speech:
             return None
-        return self._generation, self._start / SAMPLE_RATE, audio.copy()
+        return self._generation, self._start / SAMPLE_RATE, total
+
+    def copy_from(self, origin: int) -> np.ndarray:
+        """Копия сэмплов открытой фразы начиная с `origin`. Префикс не копируется."""
+
+        if origin <= 0:
+            return np.concatenate(self._hops).copy()
+        skipped = 0
+        parts: list[np.ndarray] = []
+        for hop in self._hops:
+            if skipped + len(hop) <= origin:
+                skipped += len(hop)
+                continue
+            if skipped < origin:
+                parts.append(hop[origin - skipped :])
+                skipped = origin
+            else:
+                parts.append(hop)
+        if not parts:
+            return np.zeros(0, dtype=np.float32)
+        return np.concatenate(parts)
 
     def overlong(self) -> tuple[int, np.ndarray] | None:
         """Первые `max_phrase` сэмплов открытой фразы, если она уже длиннее лимита. Состояние не меняет."""

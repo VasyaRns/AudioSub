@@ -14,6 +14,8 @@ struct ServiceHealth: Decodable {
     var modelId: String?
     var diskFreeBytes: Int
     var version: String
+    /// Сборка сервиса из `service/build_id.py`. Нет поля — процесс старый, его надо перезапустить.
+    var build: String?
     var cpuPercent: Double?
     var memoryBytes: Int?
 }

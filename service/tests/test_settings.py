@@ -37,6 +37,8 @@ def test_pause_and_partial_interval_stay_in_range(tmp_path):
     assert saved["partial_interval_ms"] == 0
     with pytest.raises(ServiceError):
         store.update({"pause_ms": 50})
+    with pytest.raises(ServiceError):
+        store.update({"partial_interval_ms": 320})
     assert SettingsStore(store.path).load()["pause_ms"] == 400
 
 
@@ -229,3 +231,95 @@ def test_silence_over_the_socket_leaves_no_file(tmp_path):
 
     asyncio.run(scenario())
     assert not folder.exists() or list(folder.glob("*")) == []
+
+
+def test_short_final_rule_and_it_is_not_stored(tmp_path):
+    assert server.is_short_final("я", 0.0, 2.0)
+    assert server.is_short_final("ок", 0.0, 0.39)
+    assert not server.is_short_final("ок", 0.0, 0.4)
+    assert not server.is_short_final("ок", 1.0, 2.0)
+
+    store = SettingsStore(tmp_path / "settings.json")
+    assert store.load()["drop_short_phrases"] is True
+    folder, database = tmp_path / "sub", tmp_path / "index.db"
+    journal = Journal(folder, database, None)
+    journal.bind(store)
+
+    async def once(text: str) -> str:
+        ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(
+            server.run(
+                0,
+                lambda _samples: text,
+                lambda: loudness_vad,
+                on_ready=ready.set_result,
+                journal=journal,
+                settings=store,
+            )
+        )
+        port = await ready
+        heard = ""
+        async with connect(f"ws://127.0.0.1:{port}") as client:
+            speech = pcm(0.3, False) + pcm(1.0, True) + pcm(0.5, False)
+            for frame in frames(speech):
+                await client.send(frame)
+            async with asyncio.timeout(5):
+                while True:
+                    message = json.loads(await client.recv())
+                    if not message.get("partial"):
+                        heard = message["text"]
+                        break
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return heard
+
+    assert asyncio.run(once("я")) == "я"
+    assert journal.sessions() == []
+    assert not folder.exists() or list(folder.glob("*.md")) == []
+
+    store.update({"drop_short_phrases": False})
+    assert asyncio.run(once("я")) == "я"
+    files = list(folder.glob("*.md"))
+    assert len(files) == 1
+    assert "я" in files[0].read_text(encoding="utf-8")
+    assert journal.sessions()[0]["phrases"] == 1
+
+
+def test_subtitle_overlay_settings_clamp_and_defaults(tmp_path):
+    from service.errors import ServiceError
+
+    store = SettingsStore(tmp_path / "settings.json")
+    fresh = store.load()
+    assert fresh["subtitle_font_size"] == 22
+    assert fresh["subtitle_lines"] == 2
+    assert fresh["subtitle_width"] == 50
+    assert fresh["subtitle_fit"] is False
+    assert fresh["drop_short_phrases"] is True
+    saved = store.update(
+        {
+            "subtitle_font_size": 40,
+            "subtitle_width": 30,
+            "subtitle_fit": True,
+            "subtitle_lines": 1,
+        }
+    )
+    assert saved["subtitle_font_size"] == 40
+    assert saved["subtitle_width"] == 30
+    assert saved["subtitle_fit"] is True
+    assert saved["subtitle_lines"] == 1
+    assert SettingsStore(store.path).load()["subtitle_width"] == 30
+    assert store.update({"subtitle_font_size": 48})["subtitle_font_size"] == 40
+    assert store.update({"subtitle_font_size": 10})["subtitle_font_size"] == 14
+    with pytest.raises(ServiceError):
+        store.update({"subtitle_width": 29})
+    with pytest.raises(ServiceError):
+        store.update({"subtitle_width": 80.5})
+    with pytest.raises(ServiceError):
+        store.update({"subtitle_fit": 1})
+    store.path.write_text('{"subtitle_font_size": 30, "format": "txt"}\n', encoding="utf-8")
+    loaded = SettingsStore(store.path).load()
+    assert loaded["subtitle_font_size"] == 30
+    assert loaded["subtitle_width"] == 50
+    assert loaded["subtitle_fit"] is False
+    assert loaded["format"] == "txt"

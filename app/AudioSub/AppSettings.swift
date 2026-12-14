@@ -83,7 +83,7 @@ struct SettingsDocument: Codable, Equatable {
     var offline: Bool = false
     var launchAtLogin: Bool = false
 
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case audioSource = "audio_source"
         case applicationIds = "application_ids"
         case preventSleep = "prevent_sleep"
@@ -126,7 +126,21 @@ struct SettingsDocument: Codable, Equatable {
         try? FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true)
-        guard let data = try? Self.encode(self) else { return }
+        guard var data = try? Self.encode(self) else { return }
+        // В документе нет `pause_ms` и `partial_interval_ms`: их и прочие чужие ключи файла не стираем.
+        if let existing = try? Data(contentsOf: url),
+           var fields = (try? JSONSerialization.jsonObject(with: existing)) as? [String: Any],
+           let encoded = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            for key in CodingKeys.allCases {
+                fields.removeValue(forKey: key.rawValue)
+            }
+            fields.merge(encoded) { _, new in new }
+            if let merged = try? JSONSerialization.data(
+                withJSONObject: fields,
+                options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
+                data = merged
+            }
+        }
         try? data.write(to: url, options: .atomic)
     }
 

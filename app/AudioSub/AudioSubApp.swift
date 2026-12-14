@@ -26,7 +26,11 @@ enum ModelStatus: Equatable {
 
 @MainActor
 final class CaptureModel: ObservableObject {
-    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var phase: Phase = .idle {
+        didSet {
+            if restartAfterStop { restartServiceIfIdle() }
+        }
+    }
     @Published private(set) var modelStatus: ModelStatus = .unknown
     @Published private(set) var models: [ModelInfo] = []
     @Published var selectedID = ""
@@ -75,6 +79,10 @@ final class CaptureModel: ObservableObject {
     private var startCancelled = false
     /// Ответ `refresh()` применяется, только если после него не начался другой запрос состояния модели.
     private var statusRequest = 0
+    /// Перезапуск сервиса попросили во время записи: он выполнится, когда фаза выйдет из записи.
+    private var restartAfterStop = false
+    /// Идущая проверка с загрузкой весов. Не отменяется вместе с окном: её же ждут панель и повторное открытие.
+    private var modelLoad: (key: String, task: Task<Void, Error>)?
 
     var isBusy: Bool {
         if isImporting { return true }
@@ -177,15 +185,31 @@ final class CaptureModel: ObservableObject {
     /// Загрузка — секунда и сотни мегабайт, поэтому один раз на модель, дальше хватает проверки файлов.
     private func verify(_ id: String, service: ServiceLocation) async throws {
         let key = "\(service.python.path)|\(id)"
-        do {
-            try await ServiceRunner.check(load: loadedModel != key, service: service)
-            loadedModel = key
-        } catch {
-            if loadedModel == key {
-                loadedModel = nil
-            }
-            throw error
+        while let load = modelLoad, load.key != key {
+            _ = try? await load.task.value
         }
+        if let load = modelLoad {
+            try await load.task.value
+            return
+        }
+        guard loadedModel != key else {
+            do {
+                try await ServiceRunner.check(service: service)
+            } catch {
+                if loadedModel == key {
+                    loadedModel = nil
+                }
+                throw error
+            }
+            return
+        }
+        let task = Task { @MainActor in
+            defer { self.modelLoad = nil }
+            try await ServiceRunner.check(load: true, service: service)
+            self.loadedModel = key
+        }
+        modelLoad = (key, task)
+        try await task.value
     }
 
     /// Встроенную модель «Установить» перекачивает по SHA256; для своей модели кнопка не поможет.
@@ -643,14 +667,16 @@ final class CaptureModel: ObservableObject {
         }
     }
 
-    /// Офлайн-флаг читается при следующем `serve`. Во время записи процесс не трогаем.
+    /// Офлайн-флаг читается при следующем `serve`. Во время записи процесс не трогаем: гасим его после остановки.
     func restartServiceIfIdle() {
         switch phase {
         case .installing, .startingLive, .live, .restarting, .stopping:
+            restartAfterStop = true
             return
         default:
             break
         }
+        restartAfterStop = false
         server?.stop()
         server = nil
         endpoint = nil

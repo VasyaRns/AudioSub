@@ -437,6 +437,7 @@ struct HistoryList: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .background(QuietScrollers())
             .onMoveCommand { direction in
                 moveSelection(direction, in: groups.flatMap(\.rows))
             }
@@ -528,6 +529,11 @@ struct HistoryReader: View {
     var livePartial: String
     @State private var focus = TranscriptFocus()
     @State private var followTail = true
+    /// Куда ведёт рельс. `nil` — пользователь листает текст сам.
+    @State private var seekMs: Int?
+    /// Растёт на каждый жест, иначе повторный клик по той же минуте ничего не двигает.
+    @State private var seekToken = 0
+    @State private var visibleMs = 0
 
     var body: some View {
         Group {
@@ -557,9 +563,12 @@ struct HistoryReader: View {
         .background(ColorToken.window)
         .tint(ColorToken.accent)
         .onChange(of: store.mode) { _, _ in
+            seekMs = nil
             Task { await store.loadRawIfNeeded() }
         }
         .onChange(of: store.selectedID) { _, _ in
+            seekMs = nil
+            visibleMs = 0
             followTail = true
         }
     }
@@ -655,14 +664,40 @@ struct HistoryReader: View {
                     .foregroundStyle(ColorToken.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
+                let durationMs = max(detail.session.durationS * 1000, detail.phrases.map(\.endMs).max() ?? 0)
+                let showRail = store.mode == .feed && durationMs > 0 && !shown.anchors.isEmpty
                 ZStack(alignment: .bottom) {
-                    TranscriptView(
-                        text: shown.text,
-                        scrollToken: "\(detail.session.id)-\(store.mode.rawValue)-\(store.paragraphs)-\(index)-\(store.committedQuery)",
-                        scrollTo: count > 0 ? shown.ranges[index] : nil,
-                        pinToEnd: pinToEnd,
-                        onLeaveTail: { followTail = false },
-                        focus: focus)
+                    HStack(alignment: .top, spacing: 8) {
+                        TranscriptView(
+                            text: shown.text,
+                            anchors: shown.anchors,
+                            scrollToken: "\(detail.session.id)-\(store.mode.rawValue)-\(store.paragraphs)-\(index)-\(store.committedQuery)",
+                            scrollTo: count > 0 ? shown.ranges[index] : nil,
+                            pinToEnd: pinToEnd,
+                            seekMs: showRail ? seekMs : nil,
+                            seekToken: seekToken,
+                            onLeaveTail: { followTail = false },
+                            onVisibleMs: { visibleMs = $0 },
+                            focus: focus)
+                        if showRail {
+                            TimeRail(
+                                startedAt: detail.session.startedAt,
+                                durationMs: durationMs,
+                                visibleMs: detail.session.active && followTail ? durationMs : visibleMs,
+                                onSeek: { ms in
+                                    if detail.session.active, ms >= durationMs - 1_500 {
+                                        followTail = true
+                                        seekMs = nil
+                                    } else {
+                                        followTail = false
+                                        seekMs = ms
+                                        seekToken += 1
+                                    }
+                                })
+                                .frame(width: 28)
+                                .frame(maxHeight: .infinity)
+                        }
+                    }
                     if detail.session.active && !followTail {
                         Button {
                             followTail = true
@@ -897,10 +932,16 @@ private struct ReaderButton: View {
     }
 }
 
+private struct TranscriptAnchor {
+    var location: Int
+    var startMs: Int
+}
+
 @MainActor
 private struct TranscriptDocument {
     var text: NSAttributedString
     var ranges: [NSRange]
+    var anchors: [TranscriptAnchor]
 
     static func make(
         detail: ServiceSessionDetail,
@@ -930,9 +971,11 @@ private struct TranscriptDocument {
         let groups = paragraphs ? HistoryFormat.paragraphs(lines) : lines.map { [$0] }
         let result = NSMutableAttributedString()
         var ranges: [NSRange] = []
+        var anchors: [TranscriptAnchor] = []
         let style = feedStyle()
         for group in groups {
             guard let first = group.first else { continue }
+            anchors.append(TranscriptAnchor(location: result.length, startMs: first.startMs))
             let time = HistoryFormat.clock(first.ts, seconds: true)
             append(result, "\(time)\t", font: timeFont, color: ColorToken.AppKit.secondary, style: style)
             let bodyStart = result.length
@@ -940,6 +983,9 @@ private struct TranscriptDocument {
             var pieces: [(text: String, at: Int)] = []
             for phrase in group {
                 if !body.isEmpty { body += " " }
+                if phrase.startMs != first.startMs {
+                    anchors.append(TranscriptAnchor(location: bodyStart + (body as NSString).length, startMs: phrase.startMs))
+                }
                 pieces.append((phrase.text, (body as NSString).length))
                 body += phrase.text
             }
@@ -953,10 +999,12 @@ private struct TranscriptDocument {
             }
         }
         if !draft.isEmpty {
+            let tail = phrases.last?.endMs ?? phrases.last?.startMs ?? 0
+            anchors.append(TranscriptAnchor(location: result.length, startMs: tail))
             append(result, "\t" + draft + "\n", font: bodyFont, color: ColorToken.AppKit.secondary, style: style)
         }
         paint(result, ranges: ranges, current: current)
-        return TranscriptDocument(text: result, ranges: ranges)
+        return TranscriptDocument(text: result, ranges: ranges, anchors: anchors)
     }
 
     private static func source(_ raw: String, query: String, current: Int) -> TranscriptDocument {
@@ -981,7 +1029,7 @@ private struct TranscriptDocument {
             }
         }
         paint(result, ranges: ranges, current: current)
-        return TranscriptDocument(text: result, ranges: ranges)
+        return TranscriptDocument(text: result, ranges: ranges, anchors: [])
     }
 
     private static func paint(_ text: NSMutableAttributedString, ranges: [NSRange], current: Int) {
@@ -1135,10 +1183,14 @@ private final class TailScroll: NSScrollView {
 
 private struct TranscriptView: NSViewRepresentable {
     var text: NSAttributedString
+    var anchors: [TranscriptAnchor]
     var scrollToken: String
     var scrollTo: NSRange?
     var pinToEnd: Bool
+    var seekMs: Int?
+    var seekToken: Int
     var onLeaveTail: () -> Void
+    var onVisibleMs: (Int) -> Void
     var focus: TranscriptFocus
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -1166,10 +1218,9 @@ private struct TranscriptView: NSViewRepresentable {
 
         let scroll = TailScroll()
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         scroll.documentView = textView
+        applyScroller(scroll, trackTime: !anchors.isEmpty)
         let coordinator = context.coordinator
         scroll.onUserScroll = { @MainActor [weak coordinator] in
             coordinator?.noteUser(scroll)
@@ -1192,8 +1243,11 @@ private struct TranscriptView: NSViewRepresentable {
         guard let textView = scroll.documentView as? NSTextView else { return }
         let coordinator = context.coordinator
         coordinator.onLeaveTail = onLeaveTail
+        coordinator.onVisibleMs = onVisibleMs
+        coordinator.anchors = anchors
         coordinator.pinning = pinToEnd
         focus.textView = textView
+        applyScroller(scroll, trackTime: !anchors.isEmpty)
         let width = scroll.contentSize.width
         let needsScroll = coordinator.token != scrollToken || (coordinator.width == 0 && width > 0)
         coordinator.width = width
@@ -1225,22 +1279,58 @@ private struct TranscriptView: NSViewRepresentable {
                 coordinator?.programmatic = false
             }
         } else if needsScroll {
+            coordinator.lastSeekToken = seekToken
             coordinator.token = scrollToken
             guard let scrollTo else {
                 scroll.contentView.scroll(to: .zero)
                 scroll.reflectScrolledClipView(scroll.contentView)
                 coordinator.wasPinning = pinToEnd
+                coordinator.publish(scroll, textView: textView, fromScroll: false)
                 return
             }
             if let container = textView.textContainer {
                 textView.layoutManager?.ensureLayout(for: container)
             }
             textView.scrollRangeToVisible(scrollTo)
+        } else if let seekMs, seekToken != coordinator.lastSeekToken, !pinToEnd {
+            coordinator.lastSeekToken = seekToken
+            coordinator.programmatic = true
+            reveal(seekMs, in: scroll, textView: textView, anchors: anchors)
+            DispatchQueue.main.async { [weak coordinator] in
+                coordinator?.programmatic = false
+            }
         }
         coordinator.wasPinning = pinToEnd
         if needsScroll {
             coordinator.token = scrollToken
         }
+        coordinator.publish(scroll, textView: textView, fromScroll: false)
+    }
+
+    private func applyScroller(_ scroll: NSScrollView, trackTime: Bool) {
+        if trackTime {
+            scroll.hasVerticalScroller = false
+        } else {
+            scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = true
+            scroll.scrollerStyle = .overlay
+        }
+    }
+
+    /// Фраза с этим временем оказывается у верхнего края, а не в центре экрана.
+    private func reveal(_ ms: Int, in scroll: NSScrollView, textView: NSTextView, anchors: [TranscriptAnchor]) {
+        guard let layout = textView.layoutManager, let container = textView.textContainer else { return }
+        layout.ensureLayout(for: container)
+        let length = (textView.string as NSString).length
+        guard length > 0 else { return }
+        let location = min(anchors.last(where: { $0.startMs <= ms })?.location ?? 0, length - 1)
+        let glyph = layout.glyphIndexForCharacter(at: location)
+        let rect = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let clip = scroll.contentView
+        let limit = max(0, (scroll.documentView?.frame.height ?? 0) - clip.bounds.height)
+        let y = min(limit, max(0, rect.origin.y - textView.textContainerInset.height))
+        clip.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(clip)
     }
 
     private func pin(_ scroll: NSScrollView, textView: NSTextView) {
@@ -1261,11 +1351,47 @@ private struct TranscriptView: NSViewRepresentable {
         var programmatic = false
         var pinning = false
         var wasPinning = false
+        var lastSeekToken = 0
+        var lastEmitted = -1
+        var anchors: [TranscriptAnchor] = []
         var onLeaveTail: () -> Void = {}
+        var onVisibleMs: (Int) -> Void = { _ in }
+
+        func publish(_ scroll: NSScrollView, textView: NSTextView, fromScroll: Bool) {
+            guard !anchors.isEmpty else { return }
+            if pinning && !fromScroll { return }
+            guard let ms = visibleTime(scroll, textView: textView) else { return }
+            if abs(ms - lastEmitted) < 800 { return }
+            lastEmitted = ms
+            let report = onVisibleMs
+            if fromScroll {
+                report(ms)
+            } else {
+                DispatchQueue.main.async {
+                    report(ms)
+                }
+            }
+        }
+
+        private func visibleTime(_ scroll: NSScrollView, textView: NSTextView) -> Int? {
+            guard let layout = textView.layoutManager, let container = textView.textContainer else { return nil }
+            layout.ensureLayout(for: container)
+            let y = scroll.contentView.bounds.minY + textView.textContainerInset.height + 1
+            let glyph = layout.glyphIndex(for: NSPoint(x: 1, y: max(0, y)), in: container)
+            let char = layout.characterIndexForGlyph(at: glyph)
+            var found = anchors[0].startMs
+            for anchor in anchors where anchor.location <= char {
+                found = anchor.startMs
+            }
+            return found
+        }
         /// Токен уведомления. `deinit` не изолирован, а снимается наблюдатель только здесь.
         nonisolated(unsafe) var observer: NSObjectProtocol?
 
         func noteUser(_ scroll: NSScrollView) {
+            if let textView = scroll.documentView as? NSTextView {
+                publish(scroll, textView: textView, fromScroll: true)
+            }
             guard pinning, !programmatic else { return }
             guard let doc = scroll.documentView else { return }
             let visible = scroll.contentView.bounds
@@ -1280,5 +1406,155 @@ private struct TranscriptView: NSViewRepresentable {
                 NotificationCenter.default.removeObserver(observer)
             }
         }
+    }
+}
+
+/// Минуты записи вместо полосы прокрутки. Плашка — текущее время, её тащат; риск переносит к этой минуте.
+private struct TimeRail: View {
+    var startedAt: String
+    var durationMs: Int
+    var visibleMs: Int
+    var onSeek: (Int) -> Void
+
+    @State private var dragY: CGFloat?
+
+    var body: some View {
+        GeometryReader { geo in
+            let height = max(geo.size.height, 1)
+            let shown = dragY.map { ms(at: $0, height: height) } ?? visibleMs
+            let thumbY = y(for: shown, height: height)
+            ZStack(alignment: .topLeading) {
+                ForEach(ticks(height: height)) { tick in
+                    if abs(y(for: tick.ms, height: height) - thumbY) > 14 {
+                        Text(label(tick.ms))
+                            .font(.system(size: 8))
+                            .monospacedDigit()
+                            .foregroundStyle(ColorToken.tertiary)
+                            .lineLimit(1)
+                            .frame(width: 28, alignment: .trailing)
+                            .offset(y: y(for: tick.ms, height: height) - 5)
+                    }
+                }
+                Text(label(shown))
+                    .font(.system(size: 9, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(ColorToken.text)
+                    .lineLimit(1)
+                    .padding(.horizontal, 3)
+                    .frame(height: 18)
+                    .background(ColorToken.field, in: Capsule())
+                    .fixedSize()
+                    .frame(width: 28, alignment: .trailing)
+                    .offset(y: min(max(0, thumbY - 9), height - 18))
+            }
+            .frame(width: 28, height: height, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .highPriorityGesture(DragGesture(minimumDistance: 0).onChanged { value in
+                let next = min(max(0, value.location.y), height)
+                dragY = next
+                onSeek(ms(at: next, height: height))
+            }.onEnded { value in
+                let next = min(max(0, value.location.y), height)
+                dragY = nil
+                onSeek(ms(at: next, height: height))
+            })
+            .accessibilityElement()
+            .accessibilityLabel("Место в записи")
+            .accessibilityValue(label(visibleMs))
+            .accessibilityAdjustableAction { direction in
+                let step = direction == .increment ? 60_000 : -60_000
+                onSeek(min(durationMs, max(0, visibleMs + step)))
+            }
+        }
+    }
+
+    private struct Tick: Identifiable {
+        var ms: Int
+        var id: Int { ms }
+    }
+
+    private func ticks(height: CGFloat) -> [Tick] {
+        let minutes = max(1, durationMs / 60_000)
+        let slots = max(1, Int(height / 36))
+        let raw = max(1, Int((Double(minutes) / Double(slots)).rounded(.up)))
+        let choices = [1, 2, 5, 10, 15, 20, 30, 60]
+        let step = (choices.first { $0 >= raw } ?? 60) * 60_000
+        var marks: [Tick] = []
+        var ms = step
+        while ms < durationMs {
+            marks.append(Tick(ms: ms))
+            ms += step
+        }
+        return marks
+    }
+
+    private func y(for ms: Int, height: CGFloat) -> CGFloat {
+        guard durationMs > 0 else { return 0 }
+        return height * CGFloat(min(max(0, ms), durationMs)) / CGFloat(durationMs)
+    }
+
+    private func ms(at y: CGFloat, height: CGFloat) -> Int {
+        guard height > 1, durationMs > 0 else { return 0 }
+        let fraction = min(1, max(0, y / height))
+        return Int((fraction * Double(durationMs)).rounded())
+    }
+
+    private func label(_ ms: Int) -> String {
+        let base = HistoryFormat.clock(startedAt, seconds: false)
+        let parts = base.split(separator: ":")
+        guard parts.count >= 2, let hour = Int(parts[0]), let minute = Int(parts[1]) else { return base }
+        let total = hour * 60 + minute + max(0, ms) / 60_000
+        return String(format: "%02d:%02d", (total / 60) % 24, total % 60)
+    }
+}
+
+/// Полоса списка появляется только на время прокрутки и без дорожки.
+private struct QuietScrollers: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { QuietHook() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+private final class QuietHook: NSView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        quieten()
+    }
+
+    override func layout() {
+        super.layout()
+        quieten()
+    }
+
+    /// Фон списка — сосед прокрутки, а не её содержимое, поэтому смотрим и вверх, и рядом.
+    private func quieten() {
+        var current: NSView? = self
+        var depth = 0
+        while let view = current, depth < 6 {
+            if let scroll = view as? NSScrollView {
+                apply(scroll)
+                return
+            }
+            if let scroll = nearestScroll(in: view) {
+                apply(scroll)
+                return
+            }
+            current = view.superview
+            depth += 1
+        }
+    }
+
+    private func nearestScroll(in view: NSView) -> NSScrollView? {
+        for subview in view.subviews {
+            if let scroll = subview as? NSScrollView { return scroll }
+            for nested in subview.subviews {
+                if let scroll = nested as? NSScrollView { return scroll }
+            }
+        }
+        return nil
+    }
+
+    private func apply(_ scroll: NSScrollView) {
+        scroll.scrollerStyle = .overlay
+        scroll.autohidesScrollers = true
     }
 }

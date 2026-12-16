@@ -29,14 +29,19 @@
 
 - [x] Создан Swift Test Target `AudioSubTests`
 - [x] Подключены существующие тесты `MatchSpans` и `OverlayLayout`
-- [ ] Настроен CI для pytest
-- [ ] `xcodebuild` в CI
+- [x] Настроен CI для pytest
+- [x] `xcodebuild` в CI
 
-Статус: In Progress
+Статус: Completed
 
-Локально `xcodebuild test` (Debug, Team ID `79KG28A6K5`) — **TEST SUCCEEDED**: `testMatchSpansAndHistoryFormat` и `testOverlayLayout`. Pytest — 150 passed.
+Локально `xcodebuild test` (Debug, Team ID `79KG28A6K5`) — **TEST SUCCEEDED**: `testMatchSpansAndHistoryFormat` и `testOverlayLayout`. Отдельный `xcodebuild ... build` — **BUILD SUCCEEDED**. Pytest — 150 passed.
 
-Файл `.github/workflows/pytest.yml` добавлен. На GitHub он не запускался: ветка не пушилась. Поэтому пункт CI не отмечен. `xcodebuild` в CI — Blocked, пока нет macOS runner.
+CI на коммите `23e422a`:
+
+- pytest, runner `macos-15`: success — https://github.com/VasyaRns/AudioSub/actions/runs/49790954472
+- xcode, runner `xcode-27`: success — https://github.com/VasyaRns/AudioSub/actions/runs/49790954334
+
+pytest на Linux не собирается: `service/src/service/debug.py` при импорте открывает `/usr/lib/libSystem.B.dylib`. Сборка Swift идёт на образе с SDK macOS 27: в `AudioSubApp.swift` есть `NSStatusItemExpandedInterfaceDelegate`, этого типа нет в SDK образа `macos-15`.
 
 ## Этап 2. Жизненный цикл записи
 

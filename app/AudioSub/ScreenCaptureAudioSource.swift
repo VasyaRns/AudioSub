@@ -3,6 +3,11 @@ import CoreMedia
 import Foundation
 import ScreenCaptureKit
 
+struct ShareableApp: Identifiable, Equatable {
+    var id: String
+    var name: String
+}
+
 final class ScreenCaptureAudioSource: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Живой захват идёт через ScreenCaptureKit, а он умеет фильтр `includingApplications`.
     static let supportsApplicationFilter = true
@@ -10,6 +15,22 @@ final class ScreenCaptureAudioSource: NSObject, SCStreamOutput, SCStreamDelegate
     private var onChunk: ((Data) -> Void)?
     private var onStop: ((Error) -> Void)?
     private var liveStream: SCStream?
+
+    /// Запущенные приложения для списка в настройках. Само приложение в список не входит.
+    static func runningApplications() async throws -> [ShareableApp] {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let mine = Bundle.main.bundleIdentifier
+        var seen: [String: String] = [:]
+        for app in content.applications {
+            let id = app.bundleIdentifier
+            if id.isEmpty || id == mine || seen[id] != nil { continue }
+            let name = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
+            seen[id] = name.isEmpty ? id : name
+        }
+        return seen
+            .map { ShareableApp(id: $0.key, name: $0.value) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
 
     /// Живой поток: `onChunk` получает PCM16 моно 16 кГц на очереди захвата, `onStop` — одна ошибка, после неё звук не идёт.
     func startStreaming(

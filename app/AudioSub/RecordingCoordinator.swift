@@ -1,18 +1,19 @@
 import AppKit
 
 /// Сценарий записи: старт, стоп, выход и перезапуск сервиса посреди сессии.
-/// Захват передаётся снаружи. Процесс `SubtitleServer` пока создаёт `CaptureModel`:
-/// его сборка в отдельный тип — этап 3. «Стоп» этот процесс не гасит.
+/// Захват и процесс передаются снаружи. «Стоп» процесс `serve` не гасит.
 @MainActor
 final class RecordingCoordinator {
     let capture: ScreenCaptureAudioSource
+    let process: ServiceProcessManager
     private unowned let model: CaptureModel
 
     private static let maxRestarts = 3
     private static let restartWindow: TimeInterval = 60
 
-    init(capture: ScreenCaptureAudioSource, model: CaptureModel) {
+    init(capture: ScreenCaptureAudioSource, process: ServiceProcessManager, model: CaptureModel) {
         self.capture = capture
+        self.process = process
         self.model = model
     }
 
@@ -98,9 +99,7 @@ final class RecordingCoordinator {
         let step = model.stepRecording(.requestQuit)
         await perform(step.effect)
         guard step.stopsServiceProcess else { return }
-        model.server?.stop()
-        model.server = nil
-        model.endpoint = nil
+        process.stop()
         NSApp.terminate(nil)
     }
 
@@ -123,7 +122,6 @@ final class RecordingCoordinator {
     func restartService(after message: String) async {
         let now = Date()
         model.restarts = model.restarts.filter { now.timeIntervalSince($0) < Self.restartWindow } + [now]
-        let service = model.serviceLocation()
         guard model.restarts.count <= Self.maxRestarts else {
             await stopLive(graceful: false)
             model.stepRecording(.finishStop(.forceFailed(
@@ -136,9 +134,7 @@ final class RecordingCoordinator {
         model.relay.attach(nil)
         model.socket?.close()
         model.socket = nil
-        model.server?.stop()
-        model.server = nil
-        model.endpoint = nil
+        process.stop()
         // 1, 2, 4 с: если сервис падает сразу при старте, он не крутится в цикле на полной скорости.
         // Отмена сна не обрывает этот перезапуск: чужой колбэк отсекает номер `connection` ниже.
         do {
@@ -150,7 +146,7 @@ final class RecordingCoordinator {
         }
         guard id == model.connection else { return }
         do {
-            try await connectService(service, id: id)
+            try await connectService(model.serviceLocation(), id: id)
             model.stepRecording(.becameLive)
         } catch {
             guard id == model.connection else { return }
@@ -168,16 +164,16 @@ final class RecordingCoordinator {
         case .restartService(let reason):
             await restartService(after: reason)
         case .recycleService:
-            model.server?.stop()
-            model.server = nil
-            model.endpoint = nil
+            process.stop()
         }
     }
 
     /// Поднимает сервис и сокет для подключения `id` и направляет в него звук.
     private func connectService(_ service: ServiceLocation, id: Int) async throws {
-        _ = service
-        let endpoint = try await model.ensureService()
+        let endpoint = try await process.ensure(
+            service: service,
+            modelStatus: model.modelStatus,
+            offline: AppSettings.shared.value.offline)
         guard id == model.connection else { throw CancellationError() }
         let socket = SubtitleSocket(
             port: endpoint.wsPort,

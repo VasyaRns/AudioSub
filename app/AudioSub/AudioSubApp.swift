@@ -30,18 +30,16 @@ final class CaptureModel: ObservableObject {
     /// «python|id» модели, которая уже загрузилась хотя бы раз.
     private var loadedModel: String?
 
-    private let capture = ScreenCaptureAudioSource()
-    lazy var recording = RecordingCoordinator(capture: capture, model: self)
+    let process: ServiceProcessManager
+    /// Координатор ставит корень сразу после `init`, до любых колбэков.
+    private(set) var recording: RecordingCoordinator!
     lazy var subtitlePanel = SubtitlePanel()
-    var server: SubtitleServer?
     var socket: SubtitleSocket?
     let relay = AudioRelay()
     /// Номер текущего подключения к сервису. Колбэки старого сервиса после перезапуска или остановки сравнивают его и молчат.
     var connection = 0
     /// Время перезапусков за последнюю минуту.
     var restarts: [Date] = []
-    /// Сколько раз подряд сборка в /health не совпала с файлом. Дальше не крутим перезапуск.
-    private var buildRestarts = 0
     /// Последняя распознанная фраза этой сессии. Панель показывает её в карточке «Сейчас».
     @Published internal(set) var liveLine = ""
     /// Ещё не закрытая гипотеза. История рисует её серым, в файл она не попадает.
@@ -60,7 +58,6 @@ final class CaptureModel: ObservableObject {
     var levels = Array(repeating: CGFloat(0.15), count: 20)
     private var lastMeterUpdate = Date.distantPast
     private var lastServiceAttempt = Date.distantPast
-    private var launching: Task<ServiceEndpoint, Error>?
     /// Без этого после сна дисплея macOS перестаёт отдавать системный звук.
     var noSleep: NSObjectProtocol?
     /// Ошибка, пришедшая, пока субтитры запускались или останавливались.
@@ -110,7 +107,24 @@ final class CaptureModel: ObservableObject {
         return "waveform"
     }
 
-    init() {
+    init(process: ServiceProcessManager) {
+        self.process = process
+    }
+
+    /// Связывает процесс с фасадом. Вызывает только корень, синхронно, до показа окон.
+    func attach(_ recording: RecordingCoordinator) {
+        self.recording = recording
+        process.onProcessExit = { [weak self] message in
+            guard let self else { return }
+            Task { await self.recording.serviceFailed(message, connection: self.connection) }
+        }
+        process.onEndpointChange = { [weak self] endpoint in
+            guard let self else { return }
+            self.endpoint = endpoint
+            if endpoint != nil {
+                self.serviceProblem = nil
+            }
+        }
         relay.onLevel = { [weak self] peak in
             Task { @MainActor in self?.noteLevel(peak) }
         }
@@ -230,9 +244,7 @@ final class CaptureModel: ObservableObject {
             try await verify(id, service: service)
             modelStatus = .ready
             if !isLive {
-                server?.stop()
-                server = nil
-                endpoint = nil
+                process.stop()
                 lastServiceAttempt = .distantPast
                 do {
                     _ = try await ensureService()
@@ -323,16 +335,10 @@ final class CaptureModel: ObservableObject {
     }
 
     private func adoptBuild(_ reported: String?) async {
-        guard let expected = ServiceBuild.expected(at: serviceLocation()) else { return }
-        guard reported != expected else {
-            buildRestarts = 0
-            return
-        }
-        guard buildRestarts < 2 else { return }
-        buildRestarts += 1
+        guard let reason = process.noteBuild(reported: reported, service: serviceLocation()) else { return }
         switch phase {
         case .live:
-            await recording.restartService(after: "Сборка сервиса устарела: нужна \(expected)")
+            await recording.restartService(after: reason)
         case .startingLive, .restarting, .stopping, .installing:
             break
         default:
@@ -343,7 +349,7 @@ final class CaptureModel: ObservableObject {
 
     /// Поднимает `serve`, если его ещё нет. Повторный вызов во время загрузки ждёт тот же запуск.
     func prepareService() async {
-        if server?.isRunning == true, endpoint != nil { return }
+        if process.isServing { return }
         if serviceProblem != nil, Date().timeIntervalSince(lastServiceAttempt) < 15 { return }
         lastServiceAttempt = Date()
         do {
@@ -356,56 +362,10 @@ final class CaptureModel: ObservableObject {
     }
 
     func ensureService() async throws -> ServiceEndpoint {
-        if let server, server.isRunning, let endpoint {
-            return endpoint
-        }
-        if let launching {
-            return try await launching.value
-        }
-        let task = Task { @MainActor in
-            try await self.launchService()
-        }
-        launching = task
-        do {
-            let value = try await task.value
-            launching = nil
-            return value
-        } catch {
-            launching = nil
-            throw error
-        }
-    }
-
-    private func launchService() async throws -> ServiceEndpoint {
-        server?.stop()
-        server = nil
-        endpoint = nil
-        switch modelStatus {
-        case .ready:
-            break
-        case .failed(let message):
-            throw ServiceFailure(message: message)
-        case .unknown:
-            throw ServiceFailure(message: "Нет модели. Нажмите «Установить».")
-        }
-        let httpPort = try freeLocalPort()
-        let server = SubtitleServer()
-        self.server = server
-        let offline = AppSettings.shared.value.offline
-        let ports = try await server.start(service: serviceLocation(), httpPort: httpPort, offline: offline) { [weak self, weak server] message in
-            Task { @MainActor in
-                guard let self, let server, self.server === server else { return }
-                self.endpoint = nil
-                await self.recording.serviceFailed(message, connection: self.connection)
-            }
-        }
-        let endpoint = ServiceEndpoint(
-            wsPort: ports.ws,
-            httpBase: URL(string: "http://127.0.0.1:\(ports.http)")!,
-            token: server.token)
-        self.endpoint = endpoint
-        serviceProblem = nil
-        return endpoint
+        try await process.ensure(
+            service: serviceLocation(),
+            modelStatus: modelStatus,
+            offline: AppSettings.shared.value.offline)
     }
 
     private func noteLevel(_ peak: Float) {
@@ -465,9 +425,7 @@ final class CaptureModel: ObservableObject {
     func restartServiceIfIdle() {
         let step = stepRecording(.deferServiceRestart)
         guard case .recycleService = step.effect else { return }
-        server?.stop()
-        server = nil
-        endpoint = nil
+        process.stop()
     }
 
     func importModel(at url: URL) async throws {
@@ -638,16 +596,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct AudioSubApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model = CaptureModel()
+    @StateObject private var root = AppCompositionRoot()
 
     var body: some Scene {
-        MenuBarExtra("AudioSub", systemImage: model.symbolName) {
-            PanelView(model: model)
+        MenuBarExtra("AudioSub", systemImage: root.model.symbolName) {
+            PanelView(model: root.model)
         }
         .menuBarExtraStyle(.window)
 
         Window("Субтитры", id: MainWindow.windowID) {
-            MainWindow(model: model)
+            MainWindow(model: root.model)
         }
         .defaultSize(width: 1120, height: 720)
         .windowResizability(.contentMinSize)

@@ -1,6 +1,5 @@
 import AppKit
 import Carbon
-import ScreenCaptureKit
 import SwiftUI
 
 struct SettingsPage: View {
@@ -715,14 +714,9 @@ private struct GlossarySheet: View {
     }
 }
 
-private struct RunningApp: Identifiable {
-    var id: String
-    var name: String
-}
-
 private struct ApplicationSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var apps: [RunningApp] = []
+    @State private var apps: [ShareableApp] = []
     @State private var selected: Set<String>
     @State private var error = ""
 
@@ -784,18 +778,7 @@ private struct ApplicationSheet: View {
 
     private func load() async {
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            let mine = Bundle.main.bundleIdentifier
-            var seen: [String: String] = [:]
-            for app in content.applications {
-                let id = app.bundleIdentifier
-                if id.isEmpty || id == mine || seen[id] != nil { continue }
-                let name = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
-                seen[id] = name.isEmpty ? id : name
-            }
-            apps = seen
-                .map { RunningApp(id: $0.key, name: $0.value) }
-                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            apps = try await ScreenCaptureAudioSource.runningApplications()
         } catch {
             self.error = error.localizedDescription
         }

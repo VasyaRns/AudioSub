@@ -6,6 +6,8 @@ from dataclasses import dataclass
 import numpy as np
 
 SAMPLE_RATE = 16_000
+# Таймкод токена у GigaAM раньше звука. Короткое слово на границе дослышивает следующее окно.
+OVERLAP_S = 0.4
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,7 @@ def cut_window(
 
     `keep_last` — пауза или остановка: последнее слово уже договорено, хвост не выкидываем.
     Иначе окно упёрлось в лимит модели, последнее слово могло оборваться, его оставляем следующему окну.
+    Звук режется на 0,4 с раньше этого слова: таймкод токена раньше звука, и короткое слово иначе выпадает.
     """
 
     if keep_last:
@@ -78,7 +81,7 @@ def cut_window(
     text = " ".join(kept).strip()
     if not text:
         return None
-    cut = int(round(boundary * sample_rate))
+    cut = int(round((boundary - OVERLAP_S) * sample_rate))
     if cut <= 0:
         return None
     return text, cut

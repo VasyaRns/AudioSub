@@ -24,6 +24,7 @@ from service.freshness import tick as note_open
 from service.gate import GATE, CancelledInference, partial_run
 from service.hypothesis import StablePrefix, step_ms, stitch
 from service.index import Journal
+from service.polish import continue_phrase, polish
 from service.settings import apply_glossary
 from service.vad import SAMPLE_RATE, Phrase, Probability, Segmenter
 from service.words import TimedRecognize, cut_window, split_long
@@ -443,6 +444,7 @@ async def _send_transcripts(
 ) -> None:
     next_id = 1
     draft_shown = False
+    last_final = ""
     while True:
         item = await phrases.get()
         if item is None:
@@ -465,8 +467,12 @@ async def _send_transcripts(
                 except Exception:
                     traceback.print_exc(file=sys.stderr)
             document = settings.load() if settings is not None else None
+            if text:
+                text = polish(text)
             if text and document is not None:
                 text = apply_glossary(text, document["glossary"])
+            if text and last_final:
+                text = continue_phrase(last_final, text)
             if not text:
                 # Финал пустой, а гипотеза уже на экране: пустая гипотеза стирает черновую строку.
                 if not part.partial and draft_shown:
@@ -496,6 +502,7 @@ async def _send_transcripts(
             if part.partial:
                 payload["partial"] = True
             else:
+                last_final = text
                 next_id += 1
             try:
                 await connection.send(json.dumps(payload, ensure_ascii=False))

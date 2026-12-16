@@ -21,6 +21,10 @@ def test_stitch_drops_the_overlapping_words():
     assert stitch("один два три", "три четыре") == "один два три четыре"
     assert stitch("", "только хвост") == "только хвост"
     assert stitch("префикс", "") == "префикс"
+    assert stitch("и сам", "И сам проект") == "и сам проект"
+    assert stitch("Ну вот ядро", "Дро кор") == "Ну вот ядро кор"
+    assert stitch("ну", "Вот ядро") == "ну вот ядро"
+    assert stitch("конец.", "Новое") == "конец. Новое"
 
 
 def test_prefix_keeps_words_outside_the_window_and_leaves_an_eight_second_tail():

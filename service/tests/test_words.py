@@ -24,7 +24,15 @@ def test_forced_split_stops_before_partial_word():
     )
     text, cut = cut_window(recognized, keep_last=False)
     assert text == "Поработаешь с"
-    assert cut == int(round(1.1 * SAMPLE_RATE))
+    assert cut == int(round((1.1 - 0.4) * SAMPLE_RATE))
+
+
+def test_forced_split_does_not_rewind_before_the_window():
+    recognized = TimedText(
+        "а да",
+        (Word("а", 0.0, 0.1), Word("да", 0.2, 0.35)),
+    )
+    assert cut_window(recognized, keep_last=False) is None
 
 
 def test_stop_keeps_partial_last_word():

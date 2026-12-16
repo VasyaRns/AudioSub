@@ -6,7 +6,8 @@ on:
 
 jobs:
   pytest:
-    runs-on: ubuntu-latest
+    # debug.py при импорте открывает libSystem. На Linux сборка тестов падает до первого теста.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -14,4 +15,12 @@ jobs:
           python-version: "3.12"
       - name: pytest
         working-directory: service
-        run: uv run pytest
+        run: |
+          set -o pipefail
+          uv run pytest | tee /tmp/pytest.log
+      - name: pytest errors
+        if: failure()
+        run: |
+          tail -n 40 /tmp/pytest.log | while IFS= read -r line; do
+            echo "::error::$line"
+          done

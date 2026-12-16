@@ -13,6 +13,7 @@ jobs:
         run: sudo xcode-select -s /Applications/Xcode.app
       - name: test
         run: |
+          set -o pipefail
           xcodebuild -project app/AudioSub.xcodeproj -scheme AudioSub -configuration Debug \
             -destination 'platform=macOS' \
             -derivedDataPath build \
@@ -20,4 +21,10 @@ jobs:
             'CODE_SIGN_IDENTITY=-' \
             CODE_SIGNING_REQUIRED=NO \
             DEVELOPMENT_TEAM= \
-            test
+            test | tee /tmp/xcodebuild.log
+      - name: xcode errors
+        if: failure()
+        run: |
+          grep -E "error:|fatal error:|TEST FAILED" /tmp/xcodebuild.log | tail -n 40 | while IFS= read -r line; do
+            echo "::error::$line"
+          done

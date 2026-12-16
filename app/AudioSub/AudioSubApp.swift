@@ -240,10 +240,25 @@ final class CaptureModel: ObservableObject {
     func activate(_ id: String) async {
         guard !id.isEmpty else { return }
         let service = serviceLocation()
+        let previousModels = models
+        let previousID = selectedID
         statusRequest += 1
         selectedID = id
+        // Список на экране смотрит `ModelInfo.active`, а не `selectedID`. Без этого чек ждёт следующий `refresh`.
+        models = models.map { item in
+            var next = item
+            next.active = item.id == id
+            return next
+        }
         do {
             try await ServiceRunner.use(id: id, service: service)
+        } catch {
+            models = previousModels
+            selectedID = previousID
+            modelStatus = .failed(error.localizedDescription)
+            return
+        }
+        do {
             try await verify(id, service: service)
             modelStatus = .ready
             if !isLive {

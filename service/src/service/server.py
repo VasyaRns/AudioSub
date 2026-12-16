@@ -27,7 +27,7 @@ from service.index import Journal
 from service.polish import continue_phrase, polish
 from service.settings import apply_glossary
 from service.vad import SAMPLE_RATE, Phrase, Probability, Segmenter
-from service.words import TimedRecognize, cut_window, split_long
+from service.words import TimedRecognize, Word, cut_window, sentence_spans, split_long, words_before_last
 
 HOST = "127.0.0.1"
 # Тишина до финала. Раньше 400 мс, и строка появлялась только когда фраза уже кончилась.
@@ -59,6 +59,10 @@ def is_short_final(text: str, start: float, end: float) -> bool:
 
 # Строчное латинское слово из 1–2 букв в русской фразе. Эти остаются: это термины, не шум.
 _SHORT_LATIN_KEEP = frozenset({"ok", "go", "id", "pr", "ci", "qa", "ui", "ux"})
+# Короткое согласие пишем в файл, даже если кусок короче 0,4 с.
+_ACK = frozenset(
+    {"да", "ну", "не", "вот", "ага", "угу", "я", "ты", "мы", "он", "вы", "а", "и", "но", "ок"}
+)
 # Одна-две кириллические буквы, которые бывают целой фразой. «Де» и «Та» сюда не входят.
 _CRUMB_KEEP = frozenset(
     {
@@ -129,6 +133,18 @@ def strip_mixed_latin(text: str, keep: Collection[str] = ()) -> str:
     kept.update(_SHORT_LATIN_KEEP)
     stayed = [token for token in tokens if not _short_lower_latin(token, kept)]
     return " ".join(stayed)
+
+
+def is_kept_acknowledgement(text: str) -> bool:
+    """Одно слово из списка согласий. Его пишем, даже если звук короче 0,4 с."""
+
+    tokens = text.split()
+    if len(tokens) != 1:
+        return False
+    core = _core_case(tokens[0])
+    if not core or any(not _is_cyrillic(char) for char in core):
+        return False
+    return core.casefold() in _ACK
 
 
 def is_cyrillic_crumb(text: str) -> bool:
@@ -227,6 +243,7 @@ class Pending:
     compute_s: float | None = None
     # Продолжение уже выпущенного куска: на стыке снимается повтор.
     continues: bool = False
+    words: tuple[Word, ...] | None = None
 
 
 def _pending(phrase: Phrase, closed: float) -> Pending:
@@ -532,7 +549,16 @@ async def _serve_connection(
             bounds = segmenter.commit(generation, count)
             if bounds is None:
                 return
-            await emit_final(Pending(bounds[0], bounds[1], closed, text=text), cut=True)
+            await emit_final(
+                Pending(
+                    bounds[0],
+                    bounds[1],
+                    closed,
+                    text=text,
+                    words=words_before_last(recognized),
+                ),
+                cut=True,
+            )
 
         split_task = asyncio.create_task(run_split())
 
@@ -596,10 +622,51 @@ async def _expand(item: Pending, timed: TimedRecognize | None, max_samples: int)
             item.start + end / SAMPLE_RATE,
             item.closed,
             text=text,
+            words=words,
             continues=item.continues if index == 0 else True,
         )
-        for index, (start, end, text) in enumerate(pieces)
+        for index, (start, end, text, words) in enumerate(pieces)
     ]
+
+
+def _lines(
+    part: Pending,
+    text: str | None,
+    words: tuple[Word, ...] | None,
+) -> list[tuple[str, float, float, float, float]]:
+    """Текст, время строки, конец в файле, начало и конец для порога 0,4 с.
+
+    Одно предложение на всю фразу мерится звуком фразы. Несколько — от слова до слова.
+    Гипотеза остаётся одной строкой.
+    """
+
+    if part.partial or not words:
+        if not text:
+            return []
+        return [(text, part.start, part.end, part.start, part.end)]
+    spans = sentence_spans(words)
+    if not spans:
+        if not text:
+            return []
+        return [(text, part.start, part.end, part.start, part.end)]
+    duration = max(0.0, part.end - part.start)
+    sole = len(spans) == 1
+    lines: list[tuple[str, float, float, float, float]] = []
+    for index, (piece, rel_start, _rel_end) in enumerate(spans):
+        rel_start = min(max(rel_start, 0.0), duration)
+        clock = part.start + rel_start
+        if sole:
+            lines.append((piece, clock, part.end, part.start, part.end))
+            continue
+        if index + 1 < len(spans):
+            nxt = min(max(spans[index + 1][1], rel_start), duration)
+            end = part.start + nxt
+        else:
+            end = part.end
+        if end < clock:
+            end = clock
+        lines.append((piece, clock, end, clock, end))
+    return lines
 
 
 async def _send_transcripts(
@@ -627,63 +694,99 @@ async def _send_transcripts(
             parts = [item]
         for part in parts:
             text = part.text
+            words = part.words
             if text is None and part.samples is not None:
                 # Гипотеза, которую финал оборвал, должна отпустить сессию до полного прохода.
                 await asyncio.to_thread(GATE.wait_idle)
                 try:
-                    text = (await asyncio.to_thread(recognize, part.samples)).strip()
+                    if timed is not None and not part.partial:
+                        recognized = await asyncio.to_thread(timed, part.samples)
+                        raw = recognized.text if isinstance(recognized.text, str) else ""
+                        text = raw.strip()
+                        words = tuple(recognized.words)
+                    else:
+                        raw = await asyncio.to_thread(recognize, part.samples)
+                        text = raw.strip() if isinstance(raw, str) else ""
                 except CancelledInference:
                     text = None
                 except Exception:
                     traceback.print_exc(file=sys.stderr)
+                    text = None
             document = settings.load() if settings is not None else None
             drop_short = True if document is None else bool(document.get("drop_short_phrases", True))
-            if text:
-                text = polish(text)
-            if text and document is not None:
-                text = apply_glossary(text, document["glossary"])
-            if text and drop_short:
-                kept = _glossary_keep(document)
-                text = strip_mixed_latin(text, kept)
-                if text and (is_latin_noise(text, kept) or is_cyrillic_crumb(text)):
-                    text = ""
-            if text and last_final and part.continues:
-                text = continue_phrase(last_final, text)
-            if not text:
-                # Финал пустой, а гипотеза уже на экране: пустая гипотеза стирает черновую строку.
-                if not part.partial and draft_shown:
-                    draft_shown = False
-                    payload = {"id": next_id, "start": round(part.start, 3), "end": round(part.end, 3), "text": "", "partial": True}
-                    try:
-                        await connection.send(json.dumps(payload, ensure_ascii=False))
-                    except ConnectionClosed:
-                        return
-                continue
-            draft_shown = part.partial
-            # Гипотеза не пишется в файл: её сменит следующая или финал с тем же id.
-            # Короткий финал уходит в сокет, но не в файл и базу: окно его ещё показывает.
-            persist = (
-                not part.partial
-                and journal is not None
-                and session_id is not None
-                and not (drop_short and is_short_final(text, part.start, part.end))
-            )
-            if persist:
-                latency_ms = max(0, int(round((time.monotonic() - part.closed) * 1000)))
-                await asyncio.to_thread(
-                    journal.append_phrase, session_id, part.start, part.end, text, latency_ms
+            lines = _lines(part, text, words)
+            # Повтор снимается только у первого оставшегося предложения продолжения.
+            continued = part.continues
+            sent = False
+            for piece, clock, file_end, short_start, short_end in lines:
+                text = piece
+                if text:
+                    text = polish(text)
+                if text and document is not None:
+                    text = apply_glossary(text, document["glossary"])
+                if text and drop_short:
+                    kept = _glossary_keep(document)
+                    text = strip_mixed_latin(text, kept)
+                    if text and (is_latin_noise(text, kept) or is_cyrillic_crumb(text)):
+                        text = ""
+                if text and last_final and continued:
+                    text = continue_phrase(last_final, text)
+                if not text:
+                    continue
+                continued = False
+                sent = True
+                draft_shown = part.partial
+                # Гипотеза не пишется в файл: её сменит следующая или финал с тем же id.
+                # Короткий финал уходит в сокет, но не в файл и базу: окно его ещё показывает.
+                # Согласие из одного слова пишем и короче 0,4 с.
+                too_short = (
+                    drop_short
+                    and is_short_final(text, short_start, short_end)
+                    and not is_kept_acknowledgement(text)
                 )
-            payload = {"id": next_id, "start": round(part.start, 3), "end": round(part.end, 3), "text": text}
-            if part.partial:
-                payload["partial"] = True
-            else:
-                last_final = text
-                next_id += 1
-            try:
-                await connection.send(json.dumps(payload, ensure_ascii=False))
-            except ConnectionClosed:
-                return
-            if part.partial and part.captured is not None and part.phrase_s is not None and part.compute_s is not None:
-                note_partial(part.phrase_s, part.compute_s, time.monotonic() - part.captured)
-            elif not part.partial:
-                note_final(part.end - part.start, max(0.0, (time.monotonic() - part.closed) * 1000))
+                persist = (
+                    not part.partial
+                    and journal is not None
+                    and session_id is not None
+                    and not too_short
+                )
+                if persist:
+                    latency_ms = max(0, int(round((time.monotonic() - part.closed) * 1000)))
+                    await asyncio.to_thread(
+                        journal.append_phrase, session_id, clock, file_end, text, latency_ms
+                    )
+                payload = {
+                    "id": next_id,
+                    "start": round(clock, 3),
+                    "end": round(file_end, 3),
+                    "text": text,
+                }
+                if part.partial:
+                    payload["partial"] = True
+                else:
+                    last_final = text
+                    next_id += 1
+                try:
+                    await connection.send(json.dumps(payload, ensure_ascii=False))
+                except ConnectionClosed:
+                    return
+                if part.partial and part.captured is not None and part.phrase_s is not None and part.compute_s is not None:
+                    note_partial(part.phrase_s, part.compute_s, time.monotonic() - part.captured)
+                elif not part.partial:
+                    note_final(max(0.0, file_end - clock), max(0.0, (time.monotonic() - part.closed) * 1000))
+            if sent or part.partial:
+                continue
+            # Финал пустой, а гипотеза уже на экране: пустая гипотеза стирает черновую строку.
+            if draft_shown:
+                draft_shown = False
+                payload = {
+                    "id": next_id,
+                    "start": round(part.start, 3),
+                    "end": round(part.end, 3),
+                    "text": "",
+                    "partial": True,
+                }
+                try:
+                    await connection.send(json.dumps(payload, ensure_ascii=False))
+                except ConnectionClosed:
+                    return

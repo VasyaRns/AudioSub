@@ -552,6 +552,12 @@ def test_natural_finals_keep_a_shared_tail(tmp_path):
 def test_forced_cut_still_strips_the_repeated_word():
     def timed(samples: np.ndarray) -> TimedText:
         duration = len(samples) / SAMPLE_RATE
+        # Хвост после реза короче лимита. Финал идёт через timed, не через recognize.
+        if duration < 2.0:
+            return TimedText(
+                "слово2 хвост",
+                (Word("слово2", 0.0, 0.3), Word("хвост", 0.4, min(0.8, duration))),
+            )
         words = []
         moment = 0.0
         index = 0
@@ -609,6 +615,10 @@ def test_expand_strips_only_the_pieces_after_the_first(tmp_path):
         return "скажи раз"
 
     def timed(samples: np.ndarray) -> TimedText:
+        duration = len(samples) / SAMPLE_RATE
+        # Закрытая паузой фраза тоже идёт через timed.
+        if duration < 1.2:
+            return TimedText("скажи раз", (Word("скажи", 0.0, 0.3), Word("раз", 0.4, 0.7)))
         state["n"] += 1
         if state["n"] == 1:
             # Живое окно без второй границы: commit не случается, фраза доходит до _expand.
@@ -719,3 +729,89 @@ def test_crumb_follows_the_short_phrase_switch_and_dev_stays(tmp_path):
         ["Залей на dev", "Залей на dev"],
         ["Залей на dev", "Залей на dev"],
     )
+
+
+def test_period_before_a_capital_is_stored_as_two_lines(tmp_path):
+    def timed(_samples: np.ndarray) -> TimedText:
+        return TimedText(
+            "Первое предложение. Второе тоже",
+            (
+                Word("Первое", 0.1, 0.4),
+                Word("предложение.", 0.4, 0.9),
+                Word("Второе", 1.0, 1.4),
+                Word("тоже", 1.4, 1.7),
+            ),
+        )
+
+    store = _store(tmp_path)
+    journal = _journal(tmp_path, store)
+
+    async def scenario() -> list[dict]:
+        ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(
+            server.run(
+                0,
+                lambda _samples: "не то",
+                lambda: loudness_vad,
+                on_ready=ready.set_result,
+                journal=journal,
+                settings=store,
+                timed=timed,
+            )
+        )
+        port = await ready
+        messages: list[dict] = []
+        async with connect(f"ws://127.0.0.1:{port}") as client:
+            for frame in frames(pcm(1.8, True) + pcm(0.6, False)):
+                await client.send(frame)
+            await client.send(server.END_MESSAGE)
+            async with asyncio.timeout(5):
+                async for raw in client:
+                    messages.append(json.loads(raw))
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return messages
+
+    messages = asyncio.run(scenario())
+    finals = [item for item in messages if not item.get("partial")]
+    assert [item["text"] for item in finals] == ["Первое предложение.", "Второе тоже"]
+    assert finals[0]["start"] < finals[1]["start"]
+    assert _stored_texts(journal) == ["Первое предложение.", "Второе тоже"]
+
+
+def test_short_acknowledgement_is_stored(tmp_path):
+    store = _store(tmp_path)
+    journal = _journal(tmp_path, store)
+
+    async def scenario() -> list[dict]:
+        ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(
+            server.run(
+                0,
+                lambda _samples: "Вот",
+                lambda: loudness_vad,
+                on_ready=ready.set_result,
+                journal=journal,
+                settings=store,
+            )
+        )
+        port = await ready
+        messages: list[dict] = []
+        async with connect(f"ws://127.0.0.1:{port}") as client:
+            for frame in frames(pcm(0.26, True) + pcm(0.4, False)):
+                await client.send(frame)
+            await client.send(server.END_MESSAGE)
+            async with asyncio.timeout(5):
+                async for raw in client:
+                    messages.append(json.loads(raw))
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return messages
+
+    messages = asyncio.run(scenario())
+    finals = [item for item in messages if not item.get("partial")]
+    assert [item["text"] for item in finals] == ["Вот"]
+    assert finals[0]["end"] - finals[0]["start"] < 0.4
+    assert _stored_texts(journal) == ["Вот"]

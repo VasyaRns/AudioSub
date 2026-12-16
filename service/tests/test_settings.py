@@ -233,6 +233,13 @@ def test_silence_over_the_socket_leaves_no_file(tmp_path):
     assert not folder.exists() or list(folder.glob("*")) == []
 
 
+def test_one_word_acknowledgement_is_kept_when_the_audio_is_short():
+    assert server.is_kept_acknowledgement("Вот.")
+    assert server.is_kept_acknowledgement("да")
+    assert not server.is_kept_acknowledgement("Спасибо.")
+    assert not server.is_kept_acknowledgement("да ну")
+
+
 def test_short_final_rule_and_it_is_not_stored(tmp_path):
     assert server.is_short_final("я", 0.0, 2.0)
     assert server.is_short_final("ок", 0.0, 0.39)
@@ -260,7 +267,7 @@ def test_short_final_rule_and_it_is_not_stored(tmp_path):
         port = await ready
         heard = ""
         async with connect(f"ws://127.0.0.1:{port}") as client:
-            speech = pcm(0.3, False) + pcm(1.0, True) + pcm(0.5, False)
+            speech = pcm(0.26, True) + pcm(0.4, False)
             for frame in frames(speech):
                 await client.send(frame)
             async with asyncio.timeout(5):
@@ -274,7 +281,8 @@ def test_short_final_rule_and_it_is_not_stored(tmp_path):
             await task
         return heard
 
-    assert asyncio.run(once("я")) == "я"
+    # «я» теперь согласие и пишется даже коротким. «то» в список не входит.
+    assert asyncio.run(once("то")) == "то"
     assert journal.sessions() == []
     assert not folder.exists() or list(folder.glob("*.md")) == []
 

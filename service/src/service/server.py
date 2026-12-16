@@ -69,6 +69,8 @@ class Pending:
     captured: float | None = None
     phrase_s: float | None = None
     compute_s: float | None = None
+    # Продолжение уже выпущенного куска: на стыке снимается повтор.
+    continues: bool = False
 
 
 def _pending(phrase: Phrase, closed: float) -> Pending:
@@ -253,9 +255,13 @@ async def _serve_connection(
     last_generation = -1
     prefix = StablePrefix()
     hypothesis_ms = step_ms(partial_interval_ms)
+    # Открытая фраза продолжает кусок, который уже ушёл после принудительной резки.
+    carry = False
 
-    async def emit_final(item: Pending) -> None:
-        nonlocal epoch, last_partial_n
+    async def emit_final(item: Pending, cut: bool = False) -> None:
+        nonlocal epoch, last_partial_n, carry
+        item.continues = carry
+        carry = cut
         epoch += 1
         last_partial_n = 0
         prefix.reset()
@@ -298,6 +304,7 @@ async def _serve_connection(
         tail_origin = origin
 
         async def run_partial() -> None:
+            continues = carry
             started = time.perf_counter()
             words: tuple = ()
             # to_thread копирует контекст, поэтому флаг виден внутри session.run гипотезы.
@@ -333,6 +340,7 @@ async def _serve_connection(
                         time.monotonic(),
                         text=text,
                         partial=True,
+                        continues=continues,
                         captured=captured,
                         phrase_s=phrase_s,
                         compute_s=compute_s,
@@ -368,7 +376,7 @@ async def _serve_connection(
             bounds = segmenter.commit(generation, count)
             if bounds is None:
                 return
-            await emit_final(Pending(bounds[0], bounds[1], closed, text=text))
+            await emit_final(Pending(bounds[0], bounds[1], closed, text=text), cut=True)
 
         split_task = asyncio.create_task(run_split())
 
@@ -427,8 +435,14 @@ async def _expand(item: Pending, timed: TimedRecognize | None, max_samples: int)
         return [item]
     pieces = await asyncio.to_thread(split_long, item.samples, timed, max_samples)
     return [
-        Pending(item.start + start / SAMPLE_RATE, item.start + end / SAMPLE_RATE, item.closed, text=text)
-        for start, end, text in pieces
+        Pending(
+            item.start + start / SAMPLE_RATE,
+            item.start + end / SAMPLE_RATE,
+            item.closed,
+            text=text,
+            continues=item.continues if index == 0 else True,
+        )
+        for index, (start, end, text) in enumerate(pieces)
     ]
 
 
@@ -471,7 +485,7 @@ async def _send_transcripts(
                 text = polish(text)
             if text and document is not None:
                 text = apply_glossary(text, document["glossary"])
-            if text and last_final:
+            if text and last_final and part.continues:
                 text = continue_phrase(last_final, text)
             if not text:
                 # Финал пустой, а гипотеза уже на экране: пустая гипотеза стирает черновую строку.

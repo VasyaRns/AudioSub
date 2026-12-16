@@ -9,6 +9,8 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
 from service import server
+from service.index import Journal
+from service.settings import SettingsStore
 from service.vad import SAMPLE_RATE, Segmenter
 from service.words import TimedText, Word
 
@@ -466,3 +468,195 @@ def test_token_is_required_when_set():
             await task
 
     asyncio.run(scenario())
+
+
+def _store(tmp_path, **patch) -> SettingsStore:
+    store = SettingsStore(tmp_path / "settings.json")
+    # Гипотезы выключены: один вызов распознавателя на финал, порядок текстов стабильный.
+    store.update({"partial_interval_ms": 0, **patch})
+    return store
+
+
+def _journal(tmp_path, store: SettingsStore) -> Journal:
+    journal = Journal(tmp_path / "sub", tmp_path / "index.db", None)
+    journal.bind(store)
+    return journal
+
+
+def _speak_twice(recognize, store: SettingsStore, journal: Journal) -> list[dict]:
+    async def scenario() -> list[dict]:
+        ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(
+            server.run(
+                0,
+                recognize,
+                lambda: loudness_vad,
+                on_ready=ready.set_result,
+                journal=journal,
+                settings=store,
+            )
+        )
+        port = await ready
+        messages: list[dict] = []
+        async with connect(f"ws://127.0.0.1:{port}") as client:
+            for _ in range(2):
+                for frame in frames(pcm(1.0, True) + pcm(0.6, False)):
+                    await client.send(frame)
+            await client.send(server.END_MESSAGE)
+            async with asyncio.timeout(5):
+                async for raw in client:
+                    messages.append(json.loads(raw))
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return messages
+
+    return asyncio.run(scenario())
+
+
+def _final_texts(messages: list[dict]) -> list[str]:
+    return [item["text"] for item in messages if not item.get("partial")]
+
+
+def _stored_texts(journal: Journal) -> list[str]:
+    sessions = journal.sessions()
+    if not sessions:
+        return []
+    return [item["text"] for item in journal.session(sessions[0]["id"])["phrases"]]
+
+
+def test_repeated_natural_finals_both_reach_the_client_and_journal(tmp_path):
+    store = _store(tmp_path)
+    journal = _journal(tmp_path, store)
+    messages = _speak_twice(lambda _samples: "Да.", store, journal)
+    finals = [item for item in messages if not item.get("partial")]
+    assert [item["text"] for item in finals] == ["Да.", "Да."]
+    assert all(item["end"] - item["start"] >= 0.4 for item in finals)
+    assert _stored_texts(journal) == ["Да.", "Да."]
+
+
+def test_natural_finals_keep_a_shared_tail(tmp_path):
+    store = _store(tmp_path)
+    journal = _journal(tmp_path, store)
+    script = ["Хорошо давайте так", "давайте так сделаем"]
+    cursor = {"n": 0}
+
+    def recognize(_samples: np.ndarray) -> str:
+        text = script[cursor["n"]]
+        cursor["n"] += 1
+        return text
+
+    assert _final_texts(_speak_twice(recognize, store, journal)) == script
+
+
+def test_forced_cut_still_strips_the_repeated_word():
+    def timed(samples: np.ndarray) -> TimedText:
+        duration = len(samples) / SAMPLE_RATE
+        words = []
+        moment = 0.0
+        index = 0
+        while moment + 0.6 <= duration + 1e-3:
+            words.append(Word(f"слово{index}", moment, moment + 0.6))
+            moment += 0.6
+            index += 1
+        if duration - moment > 0.05:
+            words.append(Word("обрыв", moment, duration))
+        return TimedText(" ".join(word.text for word in words), tuple(words))
+
+    async def scenario() -> list[str]:
+        ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(
+            server.run(
+                0,
+                lambda _samples: "слово2 хвост",
+                lambda: loudness_vad,
+                max_phrase_s=2,
+                on_ready=ready.set_result,
+                timed=timed,
+            )
+        )
+        port = await ready
+        messages = []
+        async with connect(f"ws://127.0.0.1:{port}") as client:
+            for frame in frames(pcm(3.3, True)):
+                await client.send(frame)
+            async with asyncio.timeout(5):
+                while True:
+                    message = json.loads(await client.recv())
+                    messages.append(message)
+                    if not message.get("partial"):
+                        break
+            await client.send(server.END_MESSAGE)
+            async with asyncio.timeout(5):
+                async for message in client:
+                    messages.append(json.loads(message))
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return _final_texts(messages)
+
+    texts = asyncio.run(scenario())
+    assert texts[0] == "слово0 слово1 слово2"
+    assert texts[-1] == "хвост"
+
+
+def test_expand_strips_only_the_pieces_after_the_first(tmp_path):
+    store = _store(tmp_path)
+    blocked = threading.Event()
+    state = {"n": 0}
+
+    def recognize(_samples: np.ndarray) -> str:
+        return "скажи раз"
+
+    def timed(samples: np.ndarray) -> TimedText:
+        state["n"] += 1
+        if state["n"] == 1:
+            # Живое окно без второй границы: commit не случается, фраза доходит до _expand.
+            blocked.set()
+            return TimedText("мало", (Word("мало", 0.0, 0.2),))
+        if len(samples) / SAMPLE_RATE + 1e-6 >= 2.0:
+            return TimedText(
+                "раз два край",
+                (
+                    Word("раз", 0.0, 0.4),
+                    Word("два", 0.4, 0.8),
+                    Word("край", 1.5, 1.9),
+                ),
+            )
+        return TimedText("два три", (Word("два", 0.0, 0.3), Word("три", 0.3, 0.8)))
+
+    async def scenario() -> list[str]:
+        ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(
+            server.run(
+                0,
+                recognize,
+                lambda: loudness_vad,
+                max_phrase_s=2,
+                on_ready=ready.set_result,
+                timed=timed,
+                settings=store,
+            )
+        )
+        port = await ready
+        messages: list[dict] = []
+        async with connect(f"ws://127.0.0.1:{port}") as client:
+            for frame in frames(pcm(0.8, True) + pcm(0.6, False) + pcm(2.4, True)):
+                await client.send(frame)
+            for _ in range(100):
+                if blocked.is_set():
+                    break
+                await asyncio.sleep(0.02)
+            assert blocked.is_set()
+            for frame in frames(pcm(0.6, False)):
+                await client.send(frame)
+            await client.send(server.END_MESSAGE)
+            async with asyncio.timeout(5):
+                async for raw in client:
+                    messages.append(json.loads(raw))
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return _final_texts(messages)
+
+    assert asyncio.run(scenario()) == ["скажи раз", "раз два", "три"]

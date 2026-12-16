@@ -286,6 +286,21 @@ def test_short_final_rule_and_it_is_not_stored(tmp_path):
     assert journal.sessions()[0]["phrases"] == 1
 
 
+@pytest.mark.parametrize("text", ["Oh.", "I tino.", "Mm-hmmu.", "OK", "Jira"])
+def test_short_latin_is_noise(text):
+    assert server.is_latin_noise(text)
+
+
+@pytest.mark.parametrize("text", ["Postman", "Да.", "Oh да", "Postman API", "5"])
+def test_short_latin_keeps_real_words(text):
+    assert not server.is_latin_noise(text)
+
+
+def test_glossary_term_is_not_latin_noise():
+    assert server.is_latin_noise("Jira")
+    assert not server.is_latin_noise("Jira", ["Jira"])
+
+
 def test_subtitle_overlay_settings_clamp_and_defaults(tmp_path):
     from service.errors import ServiceError
 

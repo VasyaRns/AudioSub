@@ -7,7 +7,7 @@ import socket
 import sys
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,6 +55,38 @@ def is_short_final(text: str, start: float, end: float) -> bool:
     if len(text) < 2:
         return True
     return end - start < 0.4
+
+
+def is_latin_noise(text: str, keep: Collection[str] = ()) -> bool:
+    """До двух слов и шести латинских букв. Такой текст не пишем, если это не термин из глоссария."""
+
+    tokens = text.split()
+    if not tokens or len(tokens) > 2:
+        return False
+    letters = [char for char in text if char.isalpha()]
+    if not letters or len(letters) > 6 or any(not char.isascii() for char in letters):
+        return False
+    plain = _without_outer_marks(text)
+    return all(_without_outer_marks(item) != plain for item in keep)
+
+
+def _without_outer_marks(text: str) -> str:
+    chars = list(text.strip())
+    while chars and not chars[0].isalnum():
+        del chars[0]
+    while chars and not chars[-1].isalnum():
+        del chars[-1]
+    return "".join(chars).casefold()
+
+
+def _glossary_keep(document) -> tuple[str, ...]:
+    if not document:
+        return ()
+    return tuple(
+        rule["to"]
+        for rule in document.get("glossary") or ()
+        if isinstance(rule, dict) and isinstance(rule.get("to"), str) and rule["to"].strip()
+    )
 
 
 @dataclass
@@ -481,10 +513,13 @@ async def _send_transcripts(
                 except Exception:
                     traceback.print_exc(file=sys.stderr)
             document = settings.load() if settings is not None else None
+            drop_short = True if document is None else bool(document.get("drop_short_phrases", True))
             if text:
                 text = polish(text)
             if text and document is not None:
                 text = apply_glossary(text, document["glossary"])
+            if text and drop_short and is_latin_noise(text, _glossary_keep(document)):
+                text = ""
             if text and last_final and part.continues:
                 text = continue_phrase(last_final, text)
             if not text:
@@ -500,7 +535,6 @@ async def _send_transcripts(
             draft_shown = part.partial
             # Гипотеза не пишется в файл: её сменит следующая или финал с тем же id.
             # Короткий финал уходит в сокет, но не в файл и базу: окно его ещё показывает.
-            drop_short = True if document is None else bool(document.get("drop_short_phrases", True))
             persist = (
                 not part.partial
                 and journal is not None

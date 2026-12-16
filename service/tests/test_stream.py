@@ -660,3 +660,46 @@ def test_expand_strips_only_the_pieces_after_the_first(tmp_path):
         return _final_texts(messages)
 
     assert asyncio.run(scenario()) == ["скажи раз", "раз два", "три"]
+
+
+def test_latin_noise_is_omitted_only_when_short_phrases_are_dropped(tmp_path):
+    def once(name: str, drop: bool) -> tuple[list[str], list[str]]:
+        root = tmp_path / name
+        store = _store(root, drop_short_phrases=drop)
+        journal = _journal(root, store)
+
+        async def scenario() -> list[dict]:
+            ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+            task = asyncio.create_task(
+                server.run(
+                    0,
+                    lambda _samples: "Oh.",
+                    lambda: loudness_vad,
+                    on_ready=ready.set_result,
+                    journal=journal,
+                    settings=store,
+                )
+            )
+            port = await ready
+            messages: list[dict] = []
+            async with connect(f"ws://127.0.0.1:{port}") as client:
+                for frame in frames(pcm(1.0, True) + pcm(0.6, False)):
+                    await client.send(frame)
+                await client.send(server.END_MESSAGE)
+                async with asyncio.timeout(5):
+                    async for raw in client:
+                        messages.append(json.loads(raw))
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            return messages
+
+        messages = asyncio.run(scenario())
+        return _final_texts(messages), _stored_texts(journal)
+
+    dropped_socket, dropped_journal = once("on", True)
+    kept_socket, kept_journal = once("off", False)
+    assert dropped_socket == []
+    assert dropped_journal == []
+    assert kept_socket == ["Oh."]
+    assert kept_journal == ["Oh."]

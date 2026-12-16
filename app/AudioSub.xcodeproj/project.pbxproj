@@ -30,6 +30,9 @@
 		A10000000000000000000018 /* CoreMedia.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A100000000000000000000A3 /* CoreMedia.framework */; };
 		A10000000000000000000063 /* MatchSpansTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000060 /* MatchSpansTests.swift */; };
 		A10000000000000000000064 /* OverlayLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000061 /* OverlayLayoutTests.swift */; };
+		A10000000000000000000072 /* RecordingTransitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000071 /* RecordingTransitionTests.swift */; };
+		A10000000000000000000074 /* RecordingPhase.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000073 /* RecordingPhase.swift */; };
+		A10000000000000000000076 /* RecordingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000075 /* RecordingCoordinator.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -59,6 +62,9 @@
 		A100000000000000000000A4 /* Carbon.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Carbon.framework; path = System/Library/Frameworks/Carbon.framework; sourceTree = SDKROOT; };
 		A10000000000000000000060 /* MatchSpansTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MatchSpansTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000061 /* OverlayLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverlayLayoutTests.swift; sourceTree = "<group>"; };
+		A10000000000000000000071 /* RecordingTransitionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingTransitionTests.swift; sourceTree = "<group>"; };
+		A10000000000000000000073 /* RecordingPhase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingPhase.swift; sourceTree = "<group>"; };
+		A10000000000000000000075 /* RecordingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCoordinator.swift; sourceTree = "<group>"; };
 		A10000000000000000000062 /* AudioSubTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AudioSubTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -99,6 +105,8 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000001 /* AudioSubApp.swift */,
+				A10000000000000000000073 /* RecordingPhase.swift */,
+				A10000000000000000000075 /* RecordingCoordinator.swift */,
 				A10000000000000000000002 /* AudioSource.swift */,
 				A10000000000000000000003 /* WAVWriter.swift */,
 				A10000000000000000000004 /* ScreenCaptureAudioSource.swift */,
@@ -125,6 +133,7 @@
 			children = (
 				A10000000000000000000060 /* MatchSpansTests.swift */,
 				A10000000000000000000061 /* OverlayLayoutTests.swift */,
+				A10000000000000000000071 /* RecordingTransitionTests.swift */,
 			);
 			path = AudioSubTests;
 			sourceTree = "<group>";
@@ -292,6 +301,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000011 /* AudioSubApp.swift in Sources */,
+				A10000000000000000000074 /* RecordingPhase.swift in Sources */,
+				A10000000000000000000076 /* RecordingCoordinator.swift in Sources */,
 				A10000000000000000000012 /* AudioSource.swift in Sources */,
 				A10000000000000000000013 /* WAVWriter.swift in Sources */,
 				A10000000000000000000014 /* ScreenCaptureAudioSource.swift in Sources */,
@@ -317,6 +328,7 @@
 			files = (
 				A10000000000000000000063 /* MatchSpansTests.swift in Sources */,
 				A10000000000000000000064 /* OverlayLayoutTests.swift in Sources */,
+				A10000000000000000000072 /* RecordingTransitionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

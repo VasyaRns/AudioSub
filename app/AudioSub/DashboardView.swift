@@ -342,9 +342,9 @@ private struct DashboardPage: View {
                 Button {
                     Task {
                         if model.canStop {
-                            await model.stop()
+                            await model.recording.stop()
                         } else {
-                            await model.start()
+                            await model.recording.start()
                         }
                     }
                 } label: {

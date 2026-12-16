@@ -4,7 +4,7 @@
 
 Рефакторинг ведётся в ветке `refactor/architecture`, не в `main`. Обратно в `main` не сливается, пока владелец отдельно не попросит.
 
-Каждый этап — свой чат. Этот чат закрывает этапы 0 и 1. Этап 2 начинается в новом чате «Этап 2: жизненный цикл записи». Внутри этапа независимые задачи отдаются субагентам.
+Каждый этап — свой чат. Этапы 0 и 1 закрыты. Этап 2 сделан следом в ветке `refactor/architecture`. Внутри этапа независимые задачи отдаются субагентам.
 
 ## Этап 0. Анализ
 
@@ -45,7 +45,22 @@ pytest на Linux не собирается: `service/src/service/debug.py` пр
 
 ## Этап 2. Жизненный цикл записи
 
-Статус: Not Started
+- [x] Таблица переходов `recordingTransition` для фаз `idle`, `failed`, `installing`, `startingLive`, `live`, `restarting`, `stopping` и флагов `startCancelled`, `liveFailure`, `restartAfterStop`
+- [x] `CaptureModel` меняет фазу только через эту функцию, `@Published phase` остаётся источником для SwiftUI
+- [x] `RecordingCoordinator` делает `start` / `stop` / `quit` / `stopLive`. Захват передаётся снаружи, тип тот же `ScreenCaptureAudioSource`
+- [x] «Стоп» в `startingLive` только ставит отмену и не гасит процесс `serve`
+- [x] `quit` по-прежнему останавливает сессию и затем гасит процесс
+- [x] Ошибка старта кладётся в `.failed`. `try?` на сне перезапуска заменён явным `do/catch`; `try?` последней сессии и опроса дашборда не трогались
+
+Статус: код и автопроверки готовы. Живой захват в этом проходе не включался.
+
+Проверки (16 декабря 2026):
+
+- `xcodebuild test` (Debug, Team ID `79KG28A6K5`) — **TEST SUCCEEDED**, включая `RecordingTransitionTests`
+- `xcodebuild ... build` — **BUILD SUCCEEDED**
+- `cd service && uv run pytest -q` — 150 passed, 1 warning
+
+`service/API.md` не менялся. Процесс `SubtitleServer` по-прежнему создаёт `CaptureModel`: вынос в отдельный тип — этап 3.
 
 ## Этап 3. Инфраструктура
 

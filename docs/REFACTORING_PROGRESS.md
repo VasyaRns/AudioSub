@@ -64,7 +64,25 @@ pytest на Linux не собирается: `service/src/service/debug.py` пр
 
 ## Этап 3. Инфраструктура
 
-Статус: Not Started
+- [x] `ServiceProcessManager` запускает `serve`, сверяет `build` и останавливает процесс. Класс `SubtitleServer` не переименован
+- [x] `SubtitleSocket` и `AudioRelay` остаются клиентом транскрипции
+- [x] `Installer` вызывается из `CaptureModel.install`. Из `AudioRelay.push` его нет
+- [x] `AppCompositionRoot` создаёт настройки, процесс, захват и координатор
+- [x] `AppSettings.shared` убран. Один экземпляр корень передаёт в панель и в настройки
+- [x] Протокол захвата не добавлялся: тест координатора проверяет таблицу переходов и не поднимает ScreenCaptureKit
+- [x] Список приложений для настроек читает `ScreenCaptureAudioSource`. View не импортирует ScreenCaptureKit
+- [x] Файлы инфраструктуры разложены по папкам отдельным коммитом, без смены логики
+
+Статус: код и автопроверки готовы. Живой захват и дашборд после стопа в этом проходе не включались.
+
+Проверки (16 декабря 2026):
+
+- `xcodebuild test` (Debug, Team ID `79KG28A6K5`) — **TEST SUCCEEDED**
+- `cd service && uv run pytest -q` — 149 passed, 1 skipped, 1 warning. Пропуск: `tests/test_debug.py` — psutil не отдал потоки процесса
+
+`service/API.md` не менялся. `URL(string:)!` у сокета оставлен этапу 4.
+
+
 
 ## Этап 4. Конкурентность
 

@@ -60,14 +60,14 @@ struct ModelsPage: View {
                     if !notice.isEmpty {
                         Text(notice)
                             .font(.system(size: 13))
-                            .foregroundStyle(Palette.secondary)
+                            .foregroundStyle(ColorToken.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(32)
                 .frame(maxWidth: 860, alignment: .leading)
                 // Ровно ширина панели, не .infinity: иначе документ шире окна и после прокрутки пусто.
-                .frame(width: proxy.size.width, alignment: .leading)
+                .frame(width: proxy.size.width, alignment: .center)
             }
             .scrollContentBackground(.hidden)
         }
@@ -85,10 +85,10 @@ struct ModelsPage: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Модели")
                 .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
             Text("Скачайте по ссылке с Hugging Face или выберите папку вручную")
                 .font(.system(size: 13))
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(ColorToken.secondary)
         }
     }
 
@@ -96,20 +96,20 @@ struct ModelsPage: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Добавить по ссылке")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
             HStack(spacing: 10) {
                 HStack(spacing: 8) {
                     Image(systemName: "link")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Palette.tertiary)
+                        .foregroundStyle(ColorToken.tertiary)
                     TextField("https://huggingface.co/ai-sage/GigaAM-v4", text: $link)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
-                        .foregroundStyle(Palette.text)
+                        .foregroundStyle(ColorToken.text)
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 30)
-                .background(Palette.field, in: RoundedRectangle(cornerRadius: 7))
+                .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 7))
                 Button {
                     Task { await inspect() }
                 } label: {
@@ -121,7 +121,7 @@ struct ModelsPage: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .tint(Palette.accent)
+                .tint(ColorToken.accent)
                 .disabled(checking || downloadTask != nil || Self.modelLink(link).isEmpty)
             }
             result
@@ -129,7 +129,7 @@ struct ModelsPage: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
+        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
     }
 
     @ViewBuilder
@@ -140,7 +140,7 @@ struct ModelsPage: View {
         case .failed(let message):
             Text(message)
                 .font(.system(size: 13))
-                .foregroundStyle(Palette.stop)
+                .foregroundStyle(ColorToken.stop)
                 .fixedSize(horizontal: false, vertical: true)
         case .ready(let inspection):
             resultCard(inspection, progress: nil)
@@ -154,13 +154,13 @@ struct ModelsPage: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(inspection.repo)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(ColorToken.text)
                 HStack(spacing: 6) {
                     if !inspection.license.isEmpty {
-                        Chip(text: inspection.license.uppercased(), color: Palette.ok, tinted: true)
+                        Chip(text: inspection.license.uppercased(), color: ColorToken.ok, tinted: true)
                     }
                     if inspection.noncommercial {
-                        Chip(text: "некоммерческая", color: Palette.stop, tinted: true)
+                        Chip(text: "некоммерческая", color: ColorToken.stop, tinted: true)
                     }
                     if inspection.supported {
                         Chip(text: "ONNX")
@@ -170,21 +170,21 @@ struct ModelsPage: View {
                 if inspection.supported {
                     Label(inspection.message, systemImage: "checkmark")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Palette.ok)
+                        .foregroundStyle(ColorToken.ok)
                 } else {
                     Text(inspection.message)
                         .font(.system(size: 12))
-                        .foregroundStyle(Palette.stop)
+                        .foregroundStyle(ColorToken.stop)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let progress {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(progressCaption(progress.0, progress.1))
                             .font(.system(size: 11))
-                            .foregroundStyle(Palette.secondary)
+                            .foregroundStyle(ColorToken.secondary)
                         ProgressView(value: fraction(progress.0, progress.1))
                             .progressViewStyle(.linear)
-                            .tint(Palette.accent)
+                            .tint(ColorToken.accent)
                             .frame(maxWidth: 384)
                     }
                 }
@@ -198,37 +198,37 @@ struct ModelsPage: View {
                 Button("Скачать") { startDownload(inspection) }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .tint(Palette.accent)
+                    .tint(ColorToken.accent)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.sidebar, in: RoundedRectangle(cornerRadius: 9))
+        .background(ColorToken.sidebar, in: RoundedRectangle(cornerRadius: 9))
     }
 
     private var installed: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Установленные")
                 .font(.system(size: 12))
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(ColorToken.secondary)
             if model.models.isEmpty {
                 Text("Пока нет установленных моделей")
                     .font(.system(size: 13))
-                    .foregroundStyle(Palette.tertiary)
+                    .foregroundStyle(ColorToken.tertiary)
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
+                    .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(model.models.enumerated()), id: \.element.id) { index, item in
                         if index > 0 {
-                            Divider().overlay(Palette.border)
+                            Divider().overlay(ColorToken.border)
                         }
                         installedRow(item)
                     }
                 }
-                .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
+                .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
             }
         }
     }
@@ -241,12 +241,12 @@ struct ModelsPage: View {
                 HStack(alignment: .center, spacing: 12) {
                     Image(systemName: item.active ? "circle.fill" : "circle")
                         .font(.system(size: 15))
-                        .foregroundStyle(item.active ? Palette.accent : Palette.secondary)
+                        .foregroundStyle(item.active ? ColorToken.accent : ColorToken.secondary)
                         .frame(width: 28, height: 28)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(item.name ?? item.id)
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Palette.text)
+                            .foregroundStyle(ColorToken.text)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         HStack(spacing: 6) {
@@ -264,11 +264,11 @@ struct ModelsPage: View {
                     Spacer(minLength: 8)
                     Text(item.speed.map { "×\($0)" } ?? "")
                         .font(.system(size: 13))
-                        .foregroundStyle(Palette.secondary)
+                        .foregroundStyle(ColorToken.secondary)
                         .frame(width: 44, alignment: .trailing)
                     Text(item.sizeBytes.map { "≈ \(approxBytes($0))" } ?? "")
                         .font(.system(size: 13))
-                        .foregroundStyle(Palette.tertiary)
+                        .foregroundStyle(ColorToken.tertiary)
                         .frame(width: 80, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
@@ -278,10 +278,10 @@ struct ModelsPage: View {
             .disabled(item.active || model.isBusy)
             HStack(spacing: 8) {
                 if item.update == true {
-                    Badge(text: "Есть обновление", color: Palette.accent)
+                    Badge(text: "Есть обновление", color: ColorToken.accent)
                 }
                 if item.active {
-                    Badge(text: "Активна", color: Palette.ok)
+                    Badge(text: "Активна", color: ColorToken.ok)
                 } else {
                     Button("Выбрать") { select(item) }
                         .buttonStyle(.bordered)
@@ -428,7 +428,7 @@ private enum CardPhase: Equatable {
 
 private struct Chip: View {
     var text: String
-    var color: Color = Palette.secondary
+    var color: Color = ColorToken.secondary
     var tinted = false
 
     var body: some View {
@@ -437,7 +437,7 @@ private struct Chip: View {
             .foregroundStyle(color)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(tinted ? color.opacity(0.16) : Palette.field, in: RoundedRectangle(cornerRadius: 6))
+            .background(tinted ? color.opacity(0.16) : ColorToken.field, in: RoundedRectangle(cornerRadius: 6))
     }
 }
 

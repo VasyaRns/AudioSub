@@ -37,6 +37,8 @@
 		A10000000000000000000076 /* RecordingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000075 /* RecordingCoordinator.swift */; };
 		A10000000000000000000078 /* ServiceProcessManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000077 /* ServiceProcessManager.swift */; };
 		A1000000000000000000007A /* AppCompositionRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000079 /* AppCompositionRoot.swift */; };
+		A1000000000000000000008D /* Tokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000008C /* Tokens.swift */; };
+		A1000000000000000000008F /* Styles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000008E /* Styles.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -73,6 +75,8 @@
 		A10000000000000000000075 /* RecordingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCoordinator.swift; sourceTree = "<group>"; };
 		A10000000000000000000077 /* ServiceProcessManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceProcessManager.swift; sourceTree = "<group>"; };
 		A10000000000000000000079 /* AppCompositionRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCompositionRoot.swift; sourceTree = "<group>"; };
+		A1000000000000000000008C /* Tokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tokens.swift; sourceTree = "<group>"; };
+		A1000000000000000000008E /* Styles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Styles.swift; sourceTree = "<group>"; };
 		A10000000000000000000062 /* AudioSubTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AudioSubTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -113,6 +117,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000086 /* App */,
+				A1000000000000000000008B /* DesignSystem */,
 				A10000000000000000000087 /* Features */,
 				A10000000000000000000080 /* Infrastructure */,
 				A10000000000000000000001 /* AudioSubApp.swift */,
@@ -129,6 +134,15 @@
 				A10000000000000000000006 /* Info.plist */,
 			);
 			path = AudioSub;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000008B /* DesignSystem */ = {
+			isa = PBXGroup;
+			children = (
+				A1000000000000000000008E /* Styles.swift */,
+				A1000000000000000000008C /* Tokens.swift */,
+			);
+			path = DesignSystem;
 			sourceTree = "<group>";
 		};
 		A10000000000000000000086 /* App */ = {
@@ -389,6 +403,8 @@
 				A10000000000000000000076 /* RecordingCoordinator.swift in Sources */,
 				A10000000000000000000078 /* ServiceProcessManager.swift in Sources */,
 				A1000000000000000000007A /* AppCompositionRoot.swift in Sources */,
+				A1000000000000000000008D /* Tokens.swift in Sources */,
+				A1000000000000000000008F /* Styles.swift in Sources */,
 				A10000000000000000000012 /* AudioSource.swift in Sources */,
 				A10000000000000000000013 /* WAVWriter.swift in Sources */,
 				A10000000000000000000014 /* ScreenCaptureAudioSource.swift in Sources */,

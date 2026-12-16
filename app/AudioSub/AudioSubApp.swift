@@ -637,24 +637,24 @@ private struct PanelView: View {
             card
             modelRow
             Rectangle()
-                .fill(Palette.border)
+                .fill(ColorToken.border)
                 .frame(height: 1)
             actions
             if let hotkey = settings.value.hotkey?.title {
                 Text("\(hotkey) — старт и остановка с клавиатуры")
                     .font(.system(size: 11))
-                    .foregroundStyle(Palette.tertiary)
+                    .foregroundStyle(ColorToken.tertiary)
             }
         }
         .padding(17)
         .frame(width: 320, alignment: .leading)
-        .background(Palette.card)
+        .background(ColorToken.card)
         .overlay {
             RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(Palette.border, lineWidth: 1)
+                .strokeBorder(ColorToken.border, lineWidth: 1)
         }
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .tint(Palette.accent)
+        .tint(ColorToken.accent)
         .preferredColorScheme(.dark)
         .onAppear {
             Task {
@@ -673,17 +673,17 @@ private struct PanelView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(model.isRecording ? Palette.stop : Palette.tertiary)
+                .fill(model.isRecording ? ColorToken.stop : ColorToken.tertiary)
                 .frame(width: 9, height: 9)
             Text(model.isRecording ? "Идёт запись" : "Остановлено")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
             Spacer(minLength: 8)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 Text(clock(context.date))
                     .font(.system(size: 12.5, weight: .medium))
                     .monospacedDigit()
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(ColorToken.secondary)
             }
         }
         .frame(height: 18)
@@ -705,7 +705,7 @@ private struct PanelView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 44)
                 .contentShape(Rectangle())
-                .background(model.isRecording ? Palette.stop : Palette.accent, in: RoundedRectangle(cornerRadius: 8))
+                .background(model.isRecording ? ColorToken.stop : ColorToken.accent, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(PressableButtonStyle())
         .disabled(model.phase == .stopping || (model.isBusy && !model.canStop))
@@ -715,7 +715,7 @@ private struct PanelView: View {
         HStack(alignment: .center, spacing: 3) {
             ForEach(Array(model.meter.enumerated()), id: \.offset) { _, value in
                 Capsule()
-                    .fill(model.isRecording ? Palette.accent : Self.meterIdle)
+                    .fill(model.isRecording ? ColorToken.accent : Self.meterIdle)
                     .frame(width: 3, height: model.isRecording ? max(3, value * 28) : 3)
             }
         }
@@ -727,16 +727,16 @@ private struct PanelView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(cardTitle)
                 .font(.system(size: 11))
-                .foregroundStyle(Palette.tertiary)
+                .foregroundStyle(ColorToken.tertiary)
             Text(cardBody)
                 .font(.system(size: 13))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
             if model.isRecording, model.droppedSeconds >= 0.05 {
                 Text("Пропущено \(formatDropped(model.droppedSeconds)) с звука: распознавание не успевает")
                     .font(.system(size: 11))
-                    .foregroundStyle(Palette.tertiary)
+                    .foregroundStyle(ColorToken.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if case .failed(_, true) = model.phase, !model.isRecording {
@@ -745,7 +745,7 @@ private struct PanelView: View {
                 } label: {
                     Text("Открыть настройки")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Palette.accent)
+                        .foregroundStyle(ColorToken.accent)
                         .frame(minHeight: 28, alignment: .leading)
                         .contentShape(Rectangle())
                 }
@@ -754,11 +754,11 @@ private struct PanelView: View {
             if case .installing(let progress) = model.phase {
                 ProgressView(value: progress.fraction)
                     .progressViewStyle(.linear)
-                    .tint(Palette.accent)
+                    .tint(ColorToken.accent)
                 if !progress.detail.isEmpty {
                     Text(progress.detail)
                         .font(.system(size: 11))
-                        .foregroundStyle(Palette.tertiary)
+                        .foregroundStyle(ColorToken.tertiary)
                         .lineLimit(1)
                 }
             }
@@ -768,7 +768,7 @@ private struct PanelView: View {
                 } label: {
                     Text("Установить")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Palette.accent)
+                        .foregroundStyle(ColorToken.accent)
                         .frame(minHeight: 28, alignment: .leading)
                         .contentShape(Rectangle())
                 }
@@ -780,7 +780,7 @@ private struct PanelView: View {
         .padding([.horizontal, .top], 12)
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.field, in: RoundedRectangle(cornerRadius: 10))
+        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private var modelRow: some View {
@@ -788,14 +788,14 @@ private struct PanelView: View {
             HStack(spacing: 8) {
                 Text("Модель")
                     .font(.system(size: 13.5))
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(ColorToken.secondary)
                 Spacer(minLength: 8)
                 modelMenu
             }
             if model.isRecording {
                 Text("Запись идёт: модель сменится после остановки")
                     .font(.system(size: 11))
-                    .foregroundStyle(Palette.tertiary)
+                    .foregroundStyle(ColorToken.tertiary)
                     .multilineTextAlignment(.trailing)
             }
         }
@@ -829,17 +829,17 @@ private struct PanelView: View {
         HStack(spacing: 11) {
             Text(title)
                 .font(.system(size: 13.5))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Image(systemName: "chevron.down")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(ColorToken.secondary)
         }
         .padding(.leading, 10)
         .padding(.trailing, 11)
         .frame(height: 30)
-        .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
     }
 
     private var actions: some View {
@@ -853,10 +853,10 @@ private struct PanelView: View {
                     Text("Открыть окно")
                 }
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
                 .frame(maxWidth: .infinity, minHeight: 34)
                 .contentShape(Rectangle())
-                .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+                .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(PressableButtonStyle())
             iconButton("folder", label: "Открыть папку") {
@@ -872,10 +872,10 @@ private struct PanelView: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
                 .frame(width: 34, height: 34)
                 .contentShape(Rectangle())
-                .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+                .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(PressableButtonStyle())
         .accessibilityLabel(label)

@@ -370,20 +370,20 @@ struct HistoryList: View {
             if store.searchFailed {
                 Text("Поиск недоступен")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Palette.stop)
+                    .foregroundStyle(ColorToken.stop)
                     .padding(.horizontal, 2)
             } else if store.searching, !store.loadingMatches, !store.matchesFailed {
                 Text(HistoryFormat.matchSummary(matches: store.matchTotal, sessions: store.rows().count))
                     .font(.system(size: 11))
-                    .foregroundStyle(Palette.tertiary)
+                    .foregroundStyle(ColorToken.tertiary)
                     .padding(.horizontal, 2)
             }
             sessions
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Palette.window)
-        .tint(Palette.accent)
+        .background(ColorToken.window)
+        .tint(ColorToken.accent)
         .onChange(of: store.query) { _, _ in
             store.scheduleSearch()
         }
@@ -396,16 +396,16 @@ struct HistoryList: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Palette.tertiary)
+                .foregroundStyle(ColorToken.tertiary)
             TextField("Поиск", text: $store.query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
                 .onSubmit { Task { await store.commitSearchNow() } }
         }
         .padding(.horizontal, 10)
         .frame(height: 30)
-        .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder
@@ -418,7 +418,7 @@ struct HistoryList: View {
         } else if groups.isEmpty {
             Text(emptyTitle)
                 .font(.system(size: 13))
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(ColorToken.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -427,7 +427,7 @@ struct HistoryList: View {
                     ForEach(groups) { group in
                         Text(group.title)
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Palette.tertiary)
+                            .foregroundStyle(ColorToken.tertiary)
                             .padding(.horizontal, 2)
                             .padding(.top, 6)
                         ForEach(group.rows) { row in
@@ -475,28 +475,28 @@ struct HistoryList: View {
                     Text(HistoryFormat.rowTitle(name: row.session.name, id: row.session.id, startedAt: row.session.startedAt))
                         .font(.system(size: 14, weight: .bold))
                         .monospacedDigit()
-                        .foregroundStyle(Palette.text)
+                        .foregroundStyle(ColorToken.text)
                         .lineLimit(1)
                     if row.session.active {
                         Circle()
-                            .fill(Palette.stop)
+                            .fill(ColorToken.stop)
                             .frame(width: 7, height: 7)
                             .accessibilityLabel("Идёт запись")
                     }
                     Spacer(minLength: 8)
                     Text(HistoryFormat.duration(row.session.durationS))
                         .font(.system(size: 11))
-                        .foregroundStyle(Palette.tertiary)
+                        .foregroundStyle(ColorToken.tertiary)
                         .monospacedDigit()
                 }
                 Text(HistoryFormat.rowMeta(phrases: row.session.phrases, matches: row.matchCount, searching: store.searching))
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(store.searching ? Palette.accent : Palette.secondary)
+                    .foregroundStyle(store.searching ? ColorToken.accent : ColorToken.secondary)
                     .lineLimit(1)
                 if store.searching, !row.snippet.isEmpty {
                     Text(row.snippet)
                         .font(.system(size: 11.5))
-                        .foregroundStyle(Palette.secondary)
+                        .foregroundStyle(ColorToken.secondary)
                         .lineSpacing(2)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
@@ -505,11 +505,11 @@ struct HistoryList: View {
             .padding(12)
             .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
             .contentShape(Rectangle())
-            .background(selected ? Palette.accent.opacity(0.2) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+            .background(selected ? ColorToken.accent.opacity(0.2) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
             .overlay {
                 if selected {
                     RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(Palette.accent.opacity(0.7), lineWidth: 1)
+                        .strokeBorder(ColorToken.accent.opacity(0.7), lineWidth: 1)
                 }
             }
         }
@@ -554,8 +554,8 @@ struct HistoryReader: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Palette.window)
-        .tint(Palette.accent)
+        .background(ColorToken.window)
+        .tint(ColorToken.accent)
         .onChange(of: store.mode) { _, _ in
             Task { await store.loadRawIfNeeded() }
         }
@@ -600,17 +600,17 @@ struct HistoryReader: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(heading.title)
                         .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(Palette.text)
+                        .foregroundStyle(ColorToken.text)
                         .lineLimit(2)
                     if detail.session.active {
                         Text("● Идёт запись")
                             .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(Palette.stop)
+                            .foregroundStyle(ColorToken.stop)
                     }
                     if let subtitle = heading.subtitle {
                         Text(subtitle)
                             .font(.system(size: 13))
-                            .foregroundStyle(Palette.secondary)
+                            .foregroundStyle(ColorToken.secondary)
                     }
                 }
                 Spacer(minLength: 12)
@@ -652,7 +652,7 @@ struct HistoryReader: View {
             } else if detail.phrases.isEmpty && store.mode == .feed && hypothesis.isEmpty {
                 Text("В записи пока нет фраз")
                     .font(.system(size: 13))
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(ColorToken.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 ZStack(alignment: .bottom) {
@@ -669,11 +669,11 @@ struct HistoryReader: View {
                         } label: {
                             Text("К концу ↓")
                                 .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(Palette.text)
+                                .foregroundStyle(ColorToken.text)
                                 .padding(.horizontal, 12)
                                 .frame(minHeight: 28)
                                 .contentShape(Capsule())
-                                .background(Palette.field, in: Capsule())
+                                .background(ColorToken.field, in: Capsule())
                         }
                         .buttonStyle(PressableButtonStyle())
                         .padding(.bottom, 8)
@@ -683,7 +683,8 @@ struct HistoryReader: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 22)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: 840, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func toolbar(_ detail: ServiceSessionDetail) -> some View {
@@ -708,10 +709,10 @@ struct HistoryReader: View {
             } label: {
                 Image(systemName: "folder")
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(ColorToken.text)
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
-                    .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+                    .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Показать в Finder")
@@ -737,12 +738,12 @@ struct HistoryReader: View {
         HStack(spacing: 10) {
             Text("Совпадения: \(count.formatted())")
                 .font(.system(size: 12))
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(ColorToken.secondary)
             Spacer(minLength: 8)
             if count > 0 {
                 Text("\(index + 1) из \(count.formatted())")
                     .font(.system(size: 12))
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(ColorToken.text)
                     .monospacedDigit()
             }
             Button {
@@ -767,10 +768,10 @@ struct HistoryReader: View {
             .accessibilityLabel("Следующее совпадение")
         }
         .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(Palette.text)
+        .foregroundStyle(ColorToken.text)
         .padding(.horizontal, 12)
         .frame(height: 30)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 8))
+        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func clampedIndex(count: Int) -> Int {
@@ -858,10 +859,10 @@ private struct HistoryChip: View {
     var body: some View {
         Text(text)
             .font(.system(size: 11))
-            .foregroundStyle(Palette.secondary)
+            .foregroundStyle(ColorToken.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(Palette.field, in: Capsule())
+            .background(ColorToken.field, in: Capsule())
     }
 }
 
@@ -875,11 +876,11 @@ private struct ReaderLabel: View {
             Text(title)
         }
         .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(Palette.text)
+        .foregroundStyle(ColorToken.text)
         .padding(.horizontal, 12)
         .frame(minHeight: 28)
         .contentShape(Rectangle())
-        .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -933,7 +934,7 @@ private struct TranscriptDocument {
         for group in groups {
             guard let first = group.first else { continue }
             let time = HistoryFormat.clock(first.ts, seconds: true)
-            append(result, "\(time)\t", font: timeFont, color: Ink.secondary, style: style)
+            append(result, "\(time)\t", font: timeFont, color: ColorToken.AppKit.secondary, style: style)
             let bodyStart = result.length
             var body = ""
             var pieces: [(text: String, at: Int)] = []
@@ -942,7 +943,7 @@ private struct TranscriptDocument {
                 pieces.append((phrase.text, (body as NSString).length))
                 body += phrase.text
             }
-            append(result, body + "\n", font: bodyFont, color: Ink.text, style: style)
+            append(result, body + "\n", font: bodyFont, color: ColorToken.AppKit.text, style: style)
             if !query.isEmpty {
                 for piece in pieces {
                     for range in MatchSpans.spans(in: piece.text, query: query).ranges {
@@ -952,7 +953,7 @@ private struct TranscriptDocument {
             }
         }
         if !draft.isEmpty {
-            append(result, "\t" + draft + "\n", font: bodyFont, color: Ink.secondary, style: style)
+            append(result, "\t" + draft + "\n", font: bodyFont, color: ColorToken.AppKit.secondary, style: style)
         }
         paint(result, ranges: ranges, current: current)
         return TranscriptDocument(text: result, ranges: ranges)
@@ -966,17 +967,17 @@ private struct TranscriptDocument {
         style.paragraphSpacing = 2
         for line in lines(of: raw) {
             if let parts = phraseLine(line) {
-                append(result, parts.prefix, font: timeFont, color: Ink.secondary, style: style)
+                append(result, parts.prefix, font: timeFont, color: ColorToken.AppKit.secondary, style: style)
                 let bodyStart = result.length
-                append(result, parts.body, font: bodyFont, color: Ink.text, style: style)
+                append(result, parts.body, font: bodyFont, color: ColorToken.AppKit.text, style: style)
                 if !query.isEmpty {
                     for range in MatchSpans.spans(in: parts.body, query: query).ranges {
                         ranges.append(shift(range, in: parts.body, by: bodyStart))
                     }
                 }
-                append(result, parts.newline, font: bodyFont, color: Ink.text, style: style)
+                append(result, parts.newline, font: bodyFont, color: ColorToken.AppKit.text, style: style)
             } else {
-                append(result, line, font: bodyFont, color: Ink.text, style: style)
+                append(result, line, font: bodyFont, color: ColorToken.AppKit.text, style: style)
             }
         }
         paint(result, ranges: ranges, current: current)
@@ -987,10 +988,10 @@ private struct TranscriptDocument {
         let bold = NSFont.systemFont(ofSize: 15, weight: .bold)
         for (index, range) in ranges.enumerated() {
             guard NSMaxRange(range) <= text.length else { continue }
-            text.addAttribute(.foregroundColor, value: Ink.accent, range: range)
+            text.addAttribute(.foregroundColor, value: ColorToken.AppKit.accent, range: range)
             text.addAttribute(.font, value: bold, range: range)
             if index == current {
-                text.addAttribute(.backgroundColor, value: Ink.accentFill, range: range)
+                text.addAttribute(.backgroundColor, value: ColorToken.AppKit.accentFill, range: range)
             }
         }
     }
@@ -1061,14 +1062,6 @@ private struct TranscriptDocument {
 
     private static let bodyFont = NSFont.systemFont(ofSize: 15)
     private static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-}
-
-private enum Ink {
-    static let text = NSColor(srgbRed: 0xF2 / 255, green: 0xF2 / 255, blue: 0xF5 / 255, alpha: 1)
-    static let secondary = NSColor(srgbRed: 0xA1 / 255, green: 0xA1 / 255, blue: 0xAA / 255, alpha: 1)
-    static let accent = NSColor(srgbRed: 0x0A / 255, green: 0x84 / 255, blue: 1, alpha: 1)
-    static let accentFill = NSColor(srgbRed: 0x0A / 255, green: 0x84 / 255, blue: 1, alpha: 0.2)
-    static let selection = NSColor(srgbRed: 0x0A / 255, green: 0x84 / 255, blue: 1, alpha: 0.4)
 }
 
 @MainActor
@@ -1162,7 +1155,7 @@ private struct TranscriptView: NSViewRepresentable {
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticLinkDetectionEnabled = false
-        textView.selectedTextAttributes = [.backgroundColor: Ink.selection]
+        textView.selectedTextAttributes = [.backgroundColor: ColorToken.AppKit.selection]
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.lineFragmentPadding = 0
         textView.isVerticallyResizable = true

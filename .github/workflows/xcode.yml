@@ -6,11 +6,16 @@ on:
 
 jobs:
   test:
-    runs-on: macos-15
+    # Типы вроде NSStatusItemExpandedInterfaceDelegate есть в SDK macOS 27, их нет в образе macos-15.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
       - name: select Xcode
-        run: sudo xcode-select -s /Applications/Xcode.app
+        run: |
+          xcode=$(/bin/ls -d /Applications/Xcode_27*.app 2>/dev/null | /usr/bin/tail -n 1)
+          if [ -z "$xcode" ]; then xcode=/Applications/Xcode.app; fi
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
       - name: test
         run: |
           set -o pipefail

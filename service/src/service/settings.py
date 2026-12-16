@@ -27,7 +27,8 @@ def defaults() -> dict:
         "application_ids": [],
         "prevent_sleep": True,
         "pause_on_silence": True,
-        # Финал короче 0,4 с или короче двух символов не пишется в файл и базу.
+        # Финал короче 0,4 с или короче двух символов не пишется в файл и базу, в сокет уходит.
+        # Короткий латинский шум (до двух слов и шести букв) не уходит никуда, кроме термина из глоссария.
         "drop_short_phrases": True,
         "hotkey": dict(DEFAULT_HOTKEY),
         "vad_threshold": 0.5,

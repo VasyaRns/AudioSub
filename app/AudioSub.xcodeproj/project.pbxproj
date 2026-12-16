@@ -32,6 +32,7 @@
 		A10000000000000000000063 /* MatchSpansTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000060 /* MatchSpansTests.swift */; };
 		A10000000000000000000064 /* OverlayLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000061 /* OverlayLayoutTests.swift */; };
 		A10000000000000000000072 /* RecordingTransitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000071 /* RecordingTransitionTests.swift */; };
+		A1000000000000000000008A /* StreamThresholdTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000089 /* StreamThresholdTests.swift */; };
 		A10000000000000000000074 /* RecordingPhase.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000073 /* RecordingPhase.swift */; };
 		A10000000000000000000076 /* RecordingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000075 /* RecordingCoordinator.swift */; };
 		A10000000000000000000078 /* ServiceProcessManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000077 /* ServiceProcessManager.swift */; };
@@ -67,6 +68,7 @@
 		A10000000000000000000060 /* MatchSpansTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MatchSpansTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000061 /* OverlayLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverlayLayoutTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000071 /* RecordingTransitionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingTransitionTests.swift; sourceTree = "<group>"; };
+		A10000000000000000000089 /* StreamThresholdTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamThresholdTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000073 /* RecordingPhase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingPhase.swift; sourceTree = "<group>"; };
 		A10000000000000000000075 /* RecordingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCoordinator.swift; sourceTree = "<group>"; };
 		A10000000000000000000077 /* ServiceProcessManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceProcessManager.swift; sourceTree = "<group>"; };
@@ -215,6 +217,7 @@
 				A10000000000000000000060 /* MatchSpansTests.swift */,
 				A10000000000000000000061 /* OverlayLayoutTests.swift */,
 				A10000000000000000000071 /* RecordingTransitionTests.swift */,
+				A10000000000000000000089 /* StreamThresholdTests.swift */,
 			);
 			path = AudioSubTests;
 			sourceTree = "<group>";
@@ -413,6 +416,7 @@
 				A10000000000000000000063 /* MatchSpansTests.swift in Sources */,
 				A10000000000000000000064 /* OverlayLayoutTests.swift in Sources */,
 				A10000000000000000000072 /* RecordingTransitionTests.swift in Sources */,
+				A1000000000000000000008A /* StreamThresholdTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

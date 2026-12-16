@@ -42,6 +42,10 @@ def test_default_phrase_cap_is_twelve_seconds():
     assert Segmenter(loudness_vad)._max_phrase == 12 * SAMPLE_RATE
 
 
+def test_queued_phrases_stay_at_eight():
+    assert server.MAX_QUEUED_PHRASES == 8
+
+
 def test_pause_closes_phrase_only_after_400ms():
     segmenter = Segmenter(loudness_vad)
     assert feed_all(segmenter, pcm(1.0, False) + pcm(1.0, True) + pcm(0.3, False)) == []

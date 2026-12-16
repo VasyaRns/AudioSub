@@ -11,7 +11,7 @@ final class ServiceProcessManager {
     private var buildRestarts = 0
 
     /// Процесс умер сам, не через `stop()`.
-    var onProcessExit: ((String) -> Void)?
+    var onProcessExit: (@Sendable (String) -> Void)?
     var onEndpointChange: ((ServiceEndpoint?) -> Void)?
 
     var isServing: Bool {
@@ -19,6 +19,8 @@ final class ServiceProcessManager {
     }
 
     func stop() {
+        launching?.cancel()
+        launching = nil
         server?.stop()
         server = nil
         updateEndpoint(nil)
@@ -74,12 +76,20 @@ final class ServiceProcessManager {
         let httpPort = try freeLocalPort()
         let server = SubtitleServer()
         self.server = server
-        let ports = try await server.start(service: service, httpPort: httpPort, offline: offline) { [weak self, weak server] message in
+        let ports = try await server.start(service: service, httpPort: httpPort, offline: offline) { @Sendable [weak self, weak server] message in
             Task { @MainActor in
                 guard let self, let server, self.server === server else { return }
                 self.updateEndpoint(nil)
                 self.onProcessExit?(message)
             }
+        }
+        if Task.isCancelled {
+            if self.server === server {
+                server.stop()
+                self.server = nil
+                updateEndpoint(nil)
+            }
+            throw CancellationError()
         }
         let endpoint = ServiceEndpoint(
             wsPort: ports.ws,

@@ -8,12 +8,14 @@ struct ShareableApp: Identifiable, Equatable {
     var name: String
 }
 
-final class ScreenCaptureAudioSource: NSObject, SCStreamOutput, SCStreamDelegate {
+/// Кадр приходит с очереди `app.audiosub.sck`: её требует `addStreamOutput`, на кооперативный пул её не переносим.
+/// Обработчики под `NSLock`. Старт и стоп зовёт координатор с главного актора. Компилятор это разделение не проверяет.
+final class ScreenCaptureAudioSource: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     /// Живой захват идёт через ScreenCaptureKit, а он умеет фильтр `includingApplications`.
     static let supportsApplicationFilter = true
     private let lock = NSLock()
-    private var onChunk: ((Data) -> Void)?
-    private var onStop: ((Error) -> Void)?
+    private var onChunk: (@Sendable (Data) -> Void)?
+    private var onStop: (@Sendable (Error) -> Void)?
     private var liveStream: SCStream?
 
     /// Запущенные приложения для списка в настройках. Само приложение в список не входит.
@@ -35,8 +37,8 @@ final class ScreenCaptureAudioSource: NSObject, SCStreamOutput, SCStreamDelegate
     /// Живой поток: `onChunk` получает PCM16 моно 16 кГц на очереди захвата, `onStop` — одна ошибка, после неё звук не идёт.
     func startStreaming(
         applicationIDs: [String] = [],
-        onChunk: @escaping (Data) -> Void,
-        onStop: @escaping (Error) -> Void
+        onChunk: @escaping @Sendable (Data) -> Void,
+        onStop: @escaping @Sendable (Error) -> Void
     ) async throws {
         let stream = try await makeStream(applicationIDs: applicationIDs)
         setHandlers(onChunk: onChunk, onStop: onStop)
@@ -96,7 +98,7 @@ final class ScreenCaptureAudioSource: NSObject, SCStreamOutput, SCStreamDelegate
         return stream
     }
 
-    private func setHandlers(onChunk: ((Data) -> Void)?, onStop: ((Error) -> Void)?) {
+    private func setHandlers(onChunk: (@Sendable (Data) -> Void)?, onStop: (@Sendable (Error) -> Void)?) {
         lock.lock()
         self.onChunk = onChunk
         self.onStop = onStop
@@ -108,7 +110,7 @@ final class ScreenCaptureAudioSource: NSObject, SCStreamOutput, SCStreamDelegate
     }
 
     /// Возвращает обработчик остановки один раз и отключает живой поток.
-    private func takeStopHandler() -> ((Error) -> Void)? {
+    private func takeStopHandler() -> (@Sendable (Error) -> Void)? {
         lock.lock()
         defer { lock.unlock() }
         let handler = onStop

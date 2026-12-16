@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 
 /// Всё, что ставит «Установить», лежит здесь, а не в бандле: бандл подписан и только для чтения.
 struct Installation {
@@ -256,11 +257,11 @@ enum Installer {
         }
         try process.run()
 
-        let watchdog = TimeoutFlag()
+        let watchdog = OSAllocatedUnfairLock(initialState: false)
         let timer = Task {
             try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
             guard !Task.isCancelled, process.isRunning else { return }
-            watchdog.set()
+            watchdog.withLock { $0 = true }
             process.terminate()
         }
         let reader = Task { () -> [String] in
@@ -282,7 +283,7 @@ enum Installer {
         }
         timer.cancel()
         let tail = (try? await reader.value) ?? []
-        return ToolResult(status: status, tail: tail, timedOut: watchdog.isSet)
+        return ToolResult(status: status, tail: tail, timedOut: watchdog.withLock { $0 })
     }
 
     private static func stripEscapes(_ line: String) -> String {
@@ -291,24 +292,8 @@ enum Installer {
     }
 }
 
-private final class TimeoutFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-
-    var isSet: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return value
-    }
-
-    func set() {
-        lock.lock()
-        value = true
-        lock.unlock()
-    }
-}
-
-/// URLSession удаляет временный файл сразу после `didFinishDownloadingTo`, поэтому он переносится прямо там.
+/// URLSession зовёт делегат со своей очереди, а `run` ждёт продолжение. Замок не даёт резюмировать его дважды.
+/// `NSObject`-делегат не становится проверяемым `Sendable`, пока сессия держит его сама.
 private final class FileDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let destination: URL
     private let onProgress: @Sendable (Int64) -> Void

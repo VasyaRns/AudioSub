@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct ServiceFailure: LocalizedError {
     var message: String
@@ -192,19 +193,21 @@ enum ServiceRunner {
         let error = Pipe()
         process.standardOutput = output
         process.standardError = error
-        let outputBuffer = PipeBuffer()
-        let errorBuffer = PipeBuffer()
+        let outputBuffer = OSAllocatedUnfairLock(initialState: Data())
+        let errorBuffer = OSAllocatedUnfairLock(initialState: Data())
         let outputHandle = output.fileHandleForReading
         let errorHandle = error.fileHandleForReading
         let group = DispatchGroup()
         group.enter()
         DispatchQueue.global().async {
-            outputBuffer.data = outputHandle.readDataToEndOfFile()
+            let data = outputHandle.readDataToEndOfFile()
+            outputBuffer.withLock { $0 = data }
             group.leave()
         }
         group.enter()
         DispatchQueue.global().async {
-            errorBuffer.data = errorHandle.readDataToEndOfFile()
+            let data = errorHandle.readDataToEndOfFile()
+            errorBuffer.withLock { $0 = data }
             group.leave()
         }
 
@@ -233,7 +236,7 @@ enum ServiceRunner {
         if group.wait(timeout: .now() + pipesTimeout) == .timedOut {
             throw ServiceFailure(message: "Сервис завершился, но не закрыл вывод")
         }
-        return try payload(stdout: outputBuffer.data, stderr: errorBuffer.data)
+        return try payload(stdout: outputBuffer.withLock { $0 }, stderr: errorBuffer.withLock { $0 })
     }
 
     private static func payload(stdout: Data, stderr: Data) throws -> Data {
@@ -274,8 +277,4 @@ private struct APIError: Decodable {
 private struct ListBody: Decodable {
     var active: String
     var models: [ModelInfo]
-}
-
-private final class PipeBuffer: @unchecked Sendable {
-    var data = Data()
 }

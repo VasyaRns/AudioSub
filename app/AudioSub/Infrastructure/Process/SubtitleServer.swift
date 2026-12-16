@@ -8,6 +8,7 @@ struct ServicePorts: Equatable {
 
 
 /// Долгоживущий `service.main serve`. Порт выбирает ОС (`--port 0`), сервис печатает его строкой JSON, когда модель загружена.
+/// `Process` и продолжение старта живут под `NSLock`. Обработчики пайпа и завершения приходят с очереди Foundation, не из `Task`.
 final class SubtitleServer: @unchecked Sendable {
     /// Без токена к порту на 127.0.0.1 мог бы подключиться любой локальный процесс, в том числе другого пользователя.
     let token = UUID().uuidString
@@ -18,7 +19,7 @@ final class SubtitleServer: @unchecked Sendable {
     private var stderrBuffer = Data()
     private var lastErrorLine = ""
     private var ready: CheckedContinuation<ServicePorts, Error>?
-    private var onExit: ((String) -> Void)?
+    private var onExit: (@Sendable (String) -> Void)?
 
     var isRunning: Bool {
         lock.lock()
@@ -31,7 +32,7 @@ final class SubtitleServer: @unchecked Sendable {
         service: ServiceLocation,
         httpPort: Int,
         offline: Bool = false,
-        onExit: @escaping (String) -> Void
+        onExit: @escaping @Sendable (String) -> Void
     ) async throws -> ServicePorts {
         var arguments = ["serve", "--port", "0", "--http-port", String(httpPort), "--exit-with-stdin"]
         if offline {
@@ -72,9 +73,10 @@ final class SubtitleServer: @unchecked Sendable {
         process.terminationHandler = { [weak self] process in
             let status = process.terminationStatus
             let signaled = process.terminationReason == .uncaughtSignal
+            let server = self
             // Последние байты stdout/stderr могут прийти в обработчики чуть позже сигнала о завершении.
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
-                self?.finished(status: status, signaled: signaled)
+                server?.finished(status: status, signaled: signaled)
             }
         }
 

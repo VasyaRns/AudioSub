@@ -116,9 +116,11 @@ final class CaptureModel: ObservableObject {
     /// Связывает процесс с фасадом. Вызывает только корень, синхронно, до показа окон.
     func attach(_ recording: RecordingCoordinator) {
         self.recording = recording
-        process.onProcessExit = { [weak self] message in
-            guard let self else { return }
-            Task { await self.recording.serviceFailed(message, connection: self.connection) }
+        process.onProcessExit = { @Sendable [weak self] message in
+            Task { @MainActor in
+                guard let self else { return }
+                self.recording.noteProcessExit(message, connection: self.connection)
+            }
         }
         process.onEndpointChange = { [weak self] endpoint in
             guard let self else { return }
@@ -127,7 +129,7 @@ final class CaptureModel: ObservableObject {
                 self.serviceProblem = nil
             }
         }
-        relay.onLevel = { [weak self] peak in
+        relay.onLevel = { @Sendable [weak self] peak in
             Task { @MainActor in self?.noteLevel(peak) }
         }
         settings.endpoint = { [weak self] in self?.endpoint }
@@ -138,7 +140,7 @@ final class CaptureModel: ObservableObject {
         }
         settings.loadFromDisk()
         StatusBarQuitMenu.shared.watch(self)
-        Task { await self.watchServiceBuild() }
+        recording.startBuildWatch()
         let defaults = UserDefaults.standard
         guard defaults.object(forKey: SettingsKey.serviceDirectory) == nil else { return }
         let root = ProcessInfo.processInfo.environment["AUDIOSUB_ROOT"] ?? ""
@@ -325,9 +327,10 @@ final class CaptureModel: ObservableObject {
     }
 
     /// Раз в две секунды сверяет `build` из /health с `build_id.py` на диске. Чужой процесс перезапускается.
-    private func watchServiceBuild() async {
+    func watchServiceBuild() async {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
             guard let endpoint else { continue }
             let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
             guard let health = try? await api.health() else { continue }

@@ -11,6 +11,14 @@ final class RecordingCoordinator {
 
     private static let maxRestarts = 3
     private static let restartWindow: TimeInterval = 60
+    /// Меняется только когда стартует или останавливается захват. Перезапуск сервиса его не трогает:
+    /// тот же поток звука должен по-прежнему сообщать об ошибке.
+    private var captureGeneration = 0
+    /// Колбэки захвата и обрыва сервиса. «Стоп» и выход отменяют их, чтобы старый вызов не остановил новую сессию.
+    private var sessionTasks: [Task<Void, Never>] = []
+    /// Сверка `build` живёт, пока открыто приложение: в простое дашборд всё ещё должен заметить новую сборку.
+    /// Поэтому её гасит только выход, не «Стоп» записи.
+    private var buildWatch: Task<Void, Never>?
 
     init(capture: ScreenCaptureAudioSource, process: ServiceProcessManager, settings: AppSettings, model: CaptureModel) {
         self.capture = capture
@@ -63,11 +71,16 @@ final class RecordingCoordinator {
             }
             let applicationIDs = prefs.audioSource == "applications" ? prefs.applicationIds : []
             let relay = model.relay
+            captureGeneration += 1
+            let generation = captureGeneration
             try await capture.startStreaming(
                 applicationIDs: applicationIDs,
-                onChunk: { [relay] data in relay.push(data) },
-                onStop: { [weak self] error in
-                    Task { @MainActor in await self?.liveFailed(error.localizedDescription) }
+                onChunk: { @Sendable [relay] data in relay.push(data) },
+                onStop: { @Sendable [weak self] error in
+                    let message = error.localizedDescription
+                    Task { @MainActor in
+                        self?.noteCaptureStopped(message, generation: generation)
+                    }
                 })
             if model.recordingSnapshot().startCancelled {
                 throw CancellationError()
@@ -93,16 +106,28 @@ final class RecordingCoordinator {
 
     /// Во время запуска «Стоп» только ставит флаг: процесс сервиса остаётся для дашборда.
     func stop() async {
+        cancelSessionTasks()
         let step = model.stepRecording(.requestStop)
         await perform(step.effect)
     }
 
     func quit() async {
+        cancelSessionTasks()
+        buildWatch?.cancel()
+        buildWatch = nil
         let step = model.stepRecording(.requestQuit)
         await perform(step.effect)
         guard step.stopsServiceProcess else { return }
         process.stop()
         NSApp.terminate(nil)
+    }
+
+    /// Наблюдение за `build` в /health. Повторный вызов ничего не делает: задача уже крутится.
+    func startBuildWatch() {
+        guard buildWatch == nil else { return }
+        buildWatch = Task { [weak self] in
+            await self?.model.watchServiceBuild()
+        }
     }
 
     func toggleFromHotKey() async {
@@ -177,7 +202,7 @@ final class RecordingCoordinator {
             modelStatus: model.modelStatus,
             offline: settings.value.offline)
         guard id == model.connection else { throw CancellationError() }
-        let socket = SubtitleSocket(
+        let socket = try SubtitleSocket(
             port: endpoint.wsPort,
             token: endpoint.token,
             onSubtitle: { [weak self] subtitle in
@@ -187,7 +212,7 @@ final class RecordingCoordinator {
                 self?.model.droppedSeconds += seconds
             },
             onFailure: { [weak self] message in
-                Task { await self?.serviceFailed(message, connection: id) }
+                self?.noteServiceFailed(message, connection: id)
             })
         model.socket = socket
         model.relay.attach(socket)
@@ -200,8 +225,46 @@ final class RecordingCoordinator {
         await perform(step.effect)
     }
 
+    /// Ошибка захвата. Чужое поколение молчит: «Стоп» уже сменил его, и этот колбэк относится к прошлому потоку.
+    private func noteCaptureStopped(_ message: String, generation: Int) {
+        guard captureGeneration == generation else { return }
+        let task = Task { [weak self] in
+            guard let self, !Task.isCancelled, self.captureGeneration == generation else { return }
+            await self.liveFailed(message)
+        }
+        track(task)
+    }
+
+    /// Процесс умер сам. Колбэк приходит с главного актора из менеджера процесса.
+    func noteProcessExit(_ message: String, connection id: Int) {
+        noteServiceFailed(message, connection: id)
+    }
+
+    /// Обрыв сервиса или сокета. Задачу можно отменить из «Стоп», пока она не начала новый перезапуск.
+    private func noteServiceFailed(_ message: String, connection id: Int) {
+        let task = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            await self?.serviceFailed(message, connection: id)
+        }
+        track(task)
+    }
+
+    private func track(_ task: Task<Void, Never>) {
+        sessionTasks.removeAll { $0.isCancelled }
+        sessionTasks.append(task)
+    }
+
+    private func cancelSessionTasks() {
+        let tasks = sessionTasks
+        sessionTasks.removeAll()
+        for task in tasks {
+            task.cancel()
+        }
+    }
+
     /// `graceful`: звук уже остановлен, но сервис ещё отдаёт последние фразы, и они попадают в файл до закрытия.
     private func stopLive(graceful: Bool) async {
+        captureGeneration += 1
         model.stepRecording(.beginStopping)
         model.connection += 1
         model.relay.attach(nil)

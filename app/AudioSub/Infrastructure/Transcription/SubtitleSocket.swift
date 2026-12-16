@@ -24,16 +24,18 @@ struct Subtitle: Decodable, Equatable {
 
 
 /// WebSocket к сервису: звук уходит кадрами по 30 мс, ответы приходят JSON-строками.
+/// `pending` и `state` держит `NSLock`: `push` зовут с очереди захвата, `finish` и ping — из `Task`.
+/// `URLSessionWebSocketTask` остаётся на границе и сам по себе не `Sendable`, поэтому класс не проверяется компилятором.
 final class SubtitleSocket: @unchecked Sendable {
     static let frameBytes = WAVWriter.sampleRate * 30 / 1000 * MemoryLayout<Int16>.size
     /// Около 3 с звука. Если сервис не успевает, старые кадры выбрасываются, а не копятся в памяти.
-    private static let queuedFrames = 100
+    static let queuedFrames = 100
     /// Хвост после «Стоп»: последняя фраза до 12 с. Если сервис завис, сессия всё равно закрывается.
     private static let finishTimeout: UInt64 = 15_000_000_000
     /// Проверка здоровья: процесс может быть жив, но не отвечать, например если завис интерпретатор.
     /// При перегрузке сервис перестаёт читать сокет, и ping тоже ждёт; 10 с отделяют «медленно» от «завис».
-    private static let pingInterval: UInt64 = 5_000_000_000
-    private static let pingTimeout: TimeInterval = 10
+    static let pingInterval: UInt64 = 5_000_000_000
+    static let pingTimeout: TimeInterval = 10
 
     private enum State {
         case open
@@ -66,9 +68,12 @@ final class SubtitleSocket: @unchecked Sendable {
         onSubtitle: @escaping @MainActor (Subtitle) -> Void,
         onDrop: @escaping @MainActor (TimeInterval) -> Void,
         onFailure: @escaping @MainActor (String) -> Void
-    ) {
+    ) throws {
+        guard let url = URL(string: "ws://127.0.0.1:\(port)") else {
+            throw ServiceFailure(message: "Некорректный порт сокета: \(port)")
+        }
         session = URLSession(configuration: .ephemeral)
-        var request = URLRequest(url: URL(string: "ws://127.0.0.1:\(port)")!)
+        var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         task = session.webSocketTask(with: request)
         (frames, framesContinuation) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingNewest(Self.queuedFrames))
@@ -240,6 +245,7 @@ final class SubtitleSocket: @unchecked Sendable {
 }
 
 /// Звук идёт с очереди захвата в текущий сокет. При перезапуске сервиса сокет меняется, а поток захвата остаётся тем же.
+/// Сокет и `onLevel` меняются под замком: кадр приходит не с главного актора. Компилятор этот замок не видит.
 final class AudioRelay: @unchecked Sendable {
     private let lock = NSLock()
     private var socket: SubtitleSocket?
@@ -251,7 +257,7 @@ final class AudioRelay: @unchecked Sendable {
     }
 
     /// Пик кадра 0…1. Дашборд рисует индикатор, не дожидаясь опроса /health.
-    var onLevel: ((Float) -> Void)?
+    var onLevel: (@Sendable (Float) -> Void)?
 
     func push(_ data: Data) {
         lock.lock()
@@ -273,6 +279,7 @@ final class AudioRelay: @unchecked Sendable {
     }
 }
 
+/// Pong и таймаут зовут `resume` с разных очередей. Замок оставляет первый вызов, второй ничего не делает.
 private final class OnceAnswer: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Bool, Never>?

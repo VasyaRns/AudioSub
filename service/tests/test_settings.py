@@ -286,19 +286,54 @@ def test_short_final_rule_and_it_is_not_stored(tmp_path):
     assert journal.sessions()[0]["phrases"] == 1
 
 
-@pytest.mark.parametrize("text", ["Oh.", "I tino.", "Mm-hmmu.", "OK", "Jira"])
+@pytest.mark.parametrize("text", ["Oh.", "I tino.", "Mm-hmmu.", "OK", "T tere all.", "ta re al no"])
 def test_short_latin_is_noise(text):
     assert server.is_latin_noise(text)
 
 
-@pytest.mark.parametrize("text", ["Postman", "Да.", "Oh да", "Postman API", "5"])
+@pytest.mark.parametrize("text", ["Postman", "Да.", "Oh да", "Postman API", "5", "a b c d e"])
 def test_short_latin_keeps_real_words(text):
     assert not server.is_latin_noise(text)
 
 
 def test_glossary_term_is_not_latin_noise():
-    assert server.is_latin_noise("Jira")
-    assert not server.is_latin_noise("Jira", ["Jira"])
+    assert server.is_latin_noise("OK")
+    assert not server.is_latin_noise("OK", ["OK"])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Залей на dev",
+        "Создай PR",
+        "Postman",
+        "Jira",
+        "API key",
+        "5 тыс. рублей",
+        "версия 2.5",
+        "в 10.30",
+    ],
+)
+def test_real_phrases_survive_latin_filters(text):
+    assert server.strip_mixed_latin(text) == text
+    assert not server.is_latin_noise(text)
+    assert not server.is_cyrillic_crumb(text)
+
+
+def test_mixed_phrase_drops_only_short_lowercase_latin():
+    assert server.strip_mixed_latin("Да w chap.") == "Да chap."
+    assert server.strip_mixed_latin("на ok и id") == "на ok и id"
+    assert server.strip_mixed_latin("код xx тут", ["xx"]) == "код xx тут"
+
+
+@pytest.mark.parametrize("text", ["Де.", "Та.", "сё."])
+def test_cyrillic_crumb_is_noise(text):
+    assert server.is_cyrillic_crumb(text)
+
+
+@pytest.mark.parametrize("text", ["Да.", "Вот.", "Ага.", "на."])
+def test_short_russian_words_are_not_crumbs(text):
+    assert not server.is_cyrillic_crumb(text)
 
 
 def test_subtitle_overlay_settings_clamp_and_defaults(tmp_path):

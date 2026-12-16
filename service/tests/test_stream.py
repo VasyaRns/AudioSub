@@ -703,3 +703,19 @@ def test_latin_noise_is_omitted_only_when_short_phrases_are_dropped(tmp_path):
     assert dropped_journal == []
     assert kept_socket == ["Oh."]
     assert kept_journal == ["Oh."]
+
+
+def test_crumb_follows_the_short_phrase_switch_and_dev_stays(tmp_path):
+    def once(name: str, drop: bool, text: str) -> tuple[list[str], list[str]]:
+        root = tmp_path / name
+        store = _store(root, drop_short_phrases=drop)
+        journal = _journal(root, store)
+        messages = _speak_twice(lambda _samples: text, store, journal)
+        return _final_texts(messages), _stored_texts(journal)
+
+    assert once("crumb", True, "Де.") == ([], [])
+    assert once("kept", False, "Де.") == (["Де.", "Де."], ["Де.", "Де."])
+    assert once("dev", True, "Залей на dev") == (
+        ["Залей на dev", "Залей на dev"],
+        ["Залей на dev", "Залей на dev"],
+    )

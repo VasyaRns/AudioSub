@@ -33,6 +33,28 @@ def test_cyrillic_letters_inside_a_mixed_word_follow_the_same_map():
     assert polish(mixed) == "inzhiniring"
 
 
+def test_repeated_marks_collapse_but_a_cut_off_word_keeps_two_dots():
+    assert polish("писылает,,") == "писылает,"
+    assert polish("что??") == "что?"
+    assert polish("нет!!") == "нет!"
+    assert polish("так;;") == "так;"
+    assert polish("сло..") == "сло.."
+    assert polish("и так....") == "и так..."
+
+
+def test_cyrillic_capital_after_lowercase_opens_a_word():
+    assert polish("планрДа") == "планр Да"
+    assert polish("ПблемО") == "ПблемО"
+    assert polish("iPhone") == "iPhone"
+
+
+def test_trailing_one_cyrillic_letter_is_dropped_unless_it_is_a_word():
+    assert polish("до тестить её е") == "до тестить её"
+    assert polish("я") == "я"
+    assert polish("её") == "её"
+    assert polish("Д.") == ""
+
+
 def test_repeat_on_the_boundary_is_dropped_without_case():
     assert continue_phrase("под каждого ученика", "Ученика подготавливаю") == "подготавливаю"
     assert continue_phrase("ученика", "Ученика, дальше") == "дальше"

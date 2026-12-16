@@ -59,18 +59,30 @@ _CYR_TO_LAT = {
 }
 _SENTENCE_END = ".!?…"
 _CLOSERS = "\"»'”)]"
+# Одна буква в конце фразы — обрубок, кроме слов, которые так и звучат.
+_SHORT_WORD = set("яаиуоскв")
+_MARK_RUN = (
+    (re.compile(r",{2,}"), ","),
+    (re.compile(r"\?{2,}"), "?"),
+    (re.compile(r"!{2,}"), "!"),
+    (re.compile(r";{2,}"), ";"),
+    # Ровно две точки — обрубок слова. Три и больше — многоточие.
+    (re.compile(r"\.{4,}"), "..."),
+)
 
 
 def polish(text: str) -> str:
-    """Пробел перед знаком, омоним в русском слове, смешанное слово в латиницу."""
+    """Пробел перед знаком, повтор знака, заглавная внутри слова, омоним, латиница."""
 
     text = " ".join(_SPACE_BEFORE_MARK.sub(r"\1", text).split())
+    for pattern, replacement in _MARK_RUN:
+        text = pattern.sub(replacement, text)
     if not text:
         return ""
     words: list[str] = []
     for token in text.split():
-        lead, core, trail = _edges(token)
-        words.append(token if not core else lead + _rewrite(core) + trail)
+        words.extend(_emit(token))
+    words = _drop_trailing_letter(words)
     return " ".join(words)
 
 
@@ -96,6 +108,52 @@ def continue_phrase(previous: str, text: str) -> str:
     if not _ends_sentence(previous):
         kept[0] = _lowercase_first(kept[0])
     return " ".join(kept)
+
+
+def _emit(token: str) -> list[str]:
+    lead, core, trail = _edges(token)
+    if not core:
+        return [token]
+    pieces = _split_capital(_rewrite(core))
+    if len(pieces) == 1:
+        return [lead + pieces[0] + trail]
+    written = [lead + pieces[0]]
+    written.extend(pieces[1:-1])
+    written.append(pieces[-1] + trail)
+    return written
+
+
+def _split_capital(core: str) -> list[str]:
+    """«планрДа» → «планр» и «Да». Хвост из одной буквы и латиницу не режем."""
+
+    letters = [char for char in core if char.isalpha()]
+    if not letters or any(not _is_cyrillic(char) for char in letters):
+        return [core]
+    parts: list[str] = []
+    start = 0
+    for index, char in enumerate(core):
+        if index == start or not (_is_cyrillic(char) and char.isupper()):
+            continue
+        lower = 0
+        cursor = index - 1
+        while cursor >= start and _is_cyrillic(core[cursor]) and core[cursor].islower():
+            lower += 1
+            cursor -= 1
+        tail = sum(1 for item in core[index:] if item.isalpha())
+        if lower >= 2 and tail >= 2:
+            parts.append(core[start:index])
+            start = index
+    parts.append(core[start:])
+    return [part for part in parts if part]
+
+
+def _drop_trailing_letter(words: list[str]) -> list[str]:
+    if not words:
+        return words
+    _lead, core, _trail = _edges(words[-1])
+    if len(core) != 1 or not _is_cyrillic(core) or core.casefold() in _SHORT_WORD:
+        return words
+    return words[:-1]
 
 
 def _rewrite(core: str) -> str:

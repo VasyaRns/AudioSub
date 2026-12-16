@@ -24,7 +24,7 @@ final class CaptureModel: ObservableObject {
     @Published var selectedID = ""
     @Published private(set) var isImporting = false
     /// Сколько секунд звука выброшено за сессию, потому что сервис не успевал.
-    @Published internal(set) var droppedSeconds: TimeInterval = 0
+    @Published var droppedSeconds: TimeInterval = 0
     /// Нет Python сервиса или VAD в установке приложения.
     @Published private(set) var needsInstall = false
     /// «python|id» модели, которая уже загрузилась хотя бы раз.
@@ -42,9 +42,9 @@ final class CaptureModel: ObservableObject {
     /// Время перезапусков за последнюю минуту.
     var restarts: [Date] = []
     /// Последняя распознанная фраза этой сессии. Панель показывает её в карточке «Сейчас».
-    @Published internal(set) var liveLine = ""
+    @Published var liveLine = ""
     /// Ещё не закрытая гипотеза. История рисует её серым, в файл она не попадает.
-    @Published internal(set) var livePartial = ""
+    @Published var livePartial = ""
     /// Финал уже в базе: история перечитывает сессию, не дожидаясь опроса раз в 2 с.
     @Published private(set) var savedPhraseTick = 0
     /// Последняя завершённая сессия для карточки панели в покое.
@@ -52,10 +52,10 @@ final class CaptureModel: ObservableObject {
     /// Панель просит открыть окно на этом разделе. Окно применяет значение и сбрасывает его.
     @Published var requestedSection: String?
     /// HTTP живого сервиса. Процесс не гасится между сессиями: дашборд ходит сюда и в простое.
-    @Published internal(set) var endpoint: ServiceEndpoint?
+    @Published var endpoint: ServiceEndpoint?
     @Published private(set) var serviceProblem: String?
-    @Published internal(set) var recordingStarted: Date?
-    @Published internal(set) var meter = Array(repeating: CGFloat(0.15), count: 20)
+    @Published var recordingStarted: Date?
+    @Published var meter = Array(repeating: CGFloat(0.15), count: 20)
     var levels = Array(repeating: CGFloat(0.15), count: 20)
     private var lastMeterUpdate = Date.distantPast
     private var lastServiceAttempt = Date.distantPast
@@ -573,7 +573,7 @@ final class StatusBarQuitMenu: NSObject {
 }
 
 @available(macOS 27, *)
-extension StatusBarQuitMenu: NSStatusItemExpandedInterfaceDelegate {
+extension StatusBarQuitMenu: @preconcurrency NSStatusItemExpandedInterfaceDelegate {
     func statusItem(_ statusItem: NSStatusItem, didBegin session: NSStatusItemExpandedInterfaceSession) {
         if Self.isSecondaryClick {
             session.cancel()

@@ -896,6 +896,7 @@ private struct ReaderButton: View {
     }
 }
 
+@MainActor
 private struct TranscriptDocument {
     var text: NSAttributedString
     var ranges: [NSRange]
@@ -1070,6 +1071,7 @@ private enum Ink {
     static let selection = NSColor(srgbRed: 0x0A / 255, green: 0x84 / 255, blue: 1, alpha: 0.4)
 }
 
+@MainActor
 enum TranscriptEdits {
     static func fileURL(id: String) -> URL {
         let folder = SubtitlesFolder.url
@@ -1117,6 +1119,7 @@ enum TranscriptEdits {
     }
 }
 
+@MainActor
 final class TranscriptFocus {
     weak var textView: NSTextView?
 
@@ -1129,7 +1132,7 @@ final class TranscriptFocus {
 }
 
 private final class TailScroll: NSScrollView {
-    var onUserScroll: (() -> Void)?
+    var onUserScroll: (@MainActor () -> Void)?
 
     override func scrollWheel(with event: NSEvent) {
         super.scrollWheel(with: event)
@@ -1175,7 +1178,7 @@ private struct TranscriptView: NSViewRepresentable {
         scroll.borderType = .noBorder
         scroll.documentView = textView
         let coordinator = context.coordinator
-        scroll.onUserScroll = { [weak coordinator] in
+        scroll.onUserScroll = { @MainActor [weak coordinator] in
             coordinator?.noteUser(scroll)
         }
         coordinator.observer = NotificationCenter.default.addObserver(
@@ -1183,7 +1186,10 @@ private struct TranscriptView: NSViewRepresentable {
             object: scroll,
             queue: .main
         ) { [weak coordinator] _ in
-            coordinator?.noteUser(scroll)
+            // Очередь `.main`: колбэк уже на главном потоке, протокол уведомления этого не говорит.
+            MainActor.assumeIsolated {
+                coordinator?.noteUser(scroll)
+            }
         }
         focus.textView = textView
         return scroll
@@ -1255,6 +1261,7 @@ private struct TranscriptView: NSViewRepresentable {
         scroll.reflectScrolledClipView(clip)
     }
 
+    @MainActor
     final class Coordinator {
         var token: String?
         var width: CGFloat = 0
@@ -1262,7 +1269,8 @@ private struct TranscriptView: NSViewRepresentable {
         var pinning = false
         var wasPinning = false
         var onLeaveTail: () -> Void = {}
-        var observer: NSObjectProtocol?
+        /// Токен уведомления. `deinit` не изолирован, а снимается наблюдатель только здесь.
+        nonisolated(unsafe) var observer: NSObjectProtocol?
 
         func noteUser(_ scroll: NSScrollView) {
             guard pinning, !programmatic else { return }

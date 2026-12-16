@@ -86,17 +86,17 @@ pytest на Linux не собирается: `service/src/service/debug.py` пр
 
 ## Этап 4. Конкурентность
 
-- [x] `SWIFT_STRICT_CONCURRENCY = complete` на Debug проекта (`693ee8d`). Release и `SWIFT_VERSION = 5.0` не менялись
-- [x] Список предупреждений снят с Debug-сборки сразу после флага
+- [x] `SWIFT_STRICT_CONCURRENCY = complete` на Debug проекта (`693ee8d`)
+- [x] Список предупреждений снят с Debug-сборки сразу после флага и затем разобран
 - [x] `@unchecked Sendable` разобраны по одному типу. Очередь `app.audiosub.sck` на месте
 - [x] `stop` и `quit` отменяют задачи колбэка захвата и обрыва сервиса. Выход отменяет наблюдение за `build`
 - [x] `URL(string:)!` у сокета заменён на `ServiceFailure`
 - [x] Пороги зафиксированы тестом: 960 байт, очередь 100, ping 5 с, таймаут 10 с, серверная очередь 8
-- [ ] Языковой режим Swift 6
+- [x] Языковой режим Swift 6: `SWIFT_VERSION = 6` у приложения и тестов, Debug и Release
 
-Статус: In Progress
+Статус: Completed
 
-Swift 6 не включён: после правок предупреждения не нулевые. Ниже то, что им мешает.
+Компилятор Xcode 27.3 — Swift 6.4.4. Режим языка у него один для шестёрки: `-swift-version 6`, не `6.4`. Предупреждений Swift в Debug-сборке не осталось.
 
 Разобрано:
 
@@ -109,20 +109,17 @@ Swift 6 не включён: после правок предупреждени�
 - «Стоп» в `startingLive` по-прежнему только флаг и не гасит `serve`. `finish()` сокета на стопе из `.live` не отменяется раньше хвоста `end`.
 - Незавершённый запуск `serve` отменяется в `process.stop()`, то есть на выходе, не на «Стоп» записи.
 
-Предупреждения Debug после этих правок. Это ошибки в режиме Swift 6:
+Что убрало оставшиеся предупреждения:
 
-- `AudioSubApp.swift:576` — `StatusBarQuitMenu` и `NSStatusItemExpandedInterfaceDelegate`
-- `TranscriptFile.swift:5` — изменяемый `SubtitlesFolder.url`
-- `HistoryView.swift:1061` и `:1062` — `bodyFont`, `timeFont` (`NSFont`)
-- `HistoryView.swift:1125`, `:1127`, `:1186`, `:1269`–`:1272` — `selectedRange`, `string`, захват `coordinator`, `documentView` / `bounds` / `frame`. Файлы истории в этом этапе не менялись; строки с полной сборки сразу после флага
-- `DashboardView.swift:634` — `AppCPU.mark`
-- `ServiceAPI.swift:199` и `ModelsView.swift:355` — замыкание прогресса загрузки `(Int, Int) -> Void`
+- `SubtitlesFolder.url`, шрифты истории и `AppCPU.mark` читаются и пишутся на главном акторе. Папку записывает `applyLocal`.
+- Текст истории и координатор прокрутки на главном акторе. `NSScrollView.didLiveScrollNotification` приходит на очередь `.main` и зовёт координатор. Токен наблюдателя снимается в `deinit`.
+- Методы делегата меню-бара на главном акторе. Conformance к `NSStatusItemExpandedInterfaceDelegate` помечен `@preconcurrency`: протокол AppKit изоляцию не объявляет.
+- Прогресс загрузки модели передаётся замыканием `@MainActor`.
+- Лишний `internal(set)` снят. `hotKeyID` — `let`: `RegisterEventHotKey` этот идентификатор не меняет.
 
-Ещё предупреждения, не про режим Swift 6: лишний `internal(set)` в `AudioSubApp.swift` (строки 27, 45, 47, 55, 57, 58) и `hotKeyID` в `AppSettings.swift`, который просится в `let`.
+Проверки (16 декабря 2026), уже с `-swift-version 6`:
 
-Проверки (16 декабря 2026):
-
-- `xcodebuild test` (Debug, Team ID `79KG28A6K5`, strict concurrency) — **TEST SUCCEEDED**, включая `StreamThresholdTests`
+- `xcodebuild test` (Debug, Team ID `79KG28A6K5`, strict concurrency) — **TEST SUCCEEDED**, включая `StreamThresholdTests`. Предупреждений Swift нет
 - `cd service && uv run pytest -q` — 150 passed, 1 skipped, 1 warning
 
 `service/API.md` не менялся. Живой стоп во время речи в этом проходе не включался: хвост `end` в коде по-прежнему уходит из `finish()` до `close()`.

@@ -630,6 +630,7 @@ private func sessionsCaption(_ count: Int) -> String {
 }
 
 /// Доля одного ядра у этого процесса: user+system между опросами, как Activity Monitor и /debug/threads.
+@MainActor
 private enum AppCPU {
     private static var mark: (time: TimeInterval, seconds: Double)?
 

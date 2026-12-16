@@ -384,7 +384,7 @@ final class GlobalHotKey {
         }
         guard installed else { return "Не удалось слушать горячие клавиши" }
         guard let combo, combo.modifiers != 0 else { return "" }
-        var hotKeyID = EventHotKeyID(signature: OSType(0x41555342), id: 1)
+        let hotKeyID = EventHotKeyID(signature: OSType(0x41555342), id: 1)
         var created: EventHotKeyRef?
         var status = RegisterEventHotKey(
             UInt32(combo.keyCode),

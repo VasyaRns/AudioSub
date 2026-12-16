@@ -4,6 +4,7 @@ import Foundation
 /// Собирает процесс, захват и координатор. Не контейнер и не `Any`.
 @MainActor
 final class AppCompositionRoot: ObservableObject {
+    let settings: AppSettings
     let process: ServiceProcessManager
     let capture: ScreenCaptureAudioSource
     let recording: RecordingCoordinator
@@ -11,11 +12,13 @@ final class AppCompositionRoot: ObservableObject {
     private var observation: AnyCancellable?
 
     init() {
+        let settings = AppSettings()
         let process = ServiceProcessManager()
         let capture = ScreenCaptureAudioSource()
-        let model = CaptureModel(process: process)
-        let recording = RecordingCoordinator(capture: capture, process: process, model: model)
+        let model = CaptureModel(process: process, settings: settings)
+        let recording = RecordingCoordinator(capture: capture, process: process, settings: settings, model: model)
         model.attach(recording)
+        self.settings = settings
         self.process = process
         self.capture = capture
         self.recording = recording

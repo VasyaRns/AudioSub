@@ -179,8 +179,6 @@ struct SettingsDocument: Codable, Equatable {
 
 @MainActor
 final class AppSettings: ObservableObject {
-    static let shared = AppSettings()
-
     @Published var value: SettingsDocument
     @Published var hotKeyError = ""
     @Published var loginNote = ""
@@ -198,7 +196,7 @@ final class AppSettings: ObservableObject {
     private var loginApplied: Bool?
     private var hotKeySuspended = false
 
-    private init() {
+    init() {
         value = SettingsDocument()
     }
 

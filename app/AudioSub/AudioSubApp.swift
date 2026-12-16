@@ -31,6 +31,7 @@ final class CaptureModel: ObservableObject {
     private var loadedModel: String?
 
     let process: ServiceProcessManager
+    let settings: AppSettings
     /// Координатор ставит корень сразу после `init`, до любых колбэков.
     private(set) var recording: RecordingCoordinator!
     lazy var subtitlePanel = SubtitlePanel()
@@ -107,8 +108,9 @@ final class CaptureModel: ObservableObject {
         return "waveform"
     }
 
-    init(process: ServiceProcessManager) {
+    init(process: ServiceProcessManager, settings: AppSettings) {
         self.process = process
+        self.settings = settings
     }
 
     /// Связывает процесс с фасадом. Вызывает только корень, синхронно, до показа окон.
@@ -128,7 +130,6 @@ final class CaptureModel: ObservableObject {
         relay.onLevel = { [weak self] peak in
             Task { @MainActor in self?.noteLevel(peak) }
         }
-        let settings = AppSettings.shared
         settings.endpoint = { [weak self] in self?.endpoint }
         settings.onChange = { [weak self] in self?.applyOverlay() }
         settings.onOfflineSaved = { [weak self] in self?.restartServiceIfIdle() }
@@ -354,7 +355,7 @@ final class CaptureModel: ObservableObject {
         lastServiceAttempt = Date()
         do {
             let endpoint = try await ensureService()
-            await AppSettings.shared.pull(from: endpoint)
+            await settings.pull(from: endpoint)
             serviceProblem = nil
         } catch {
             serviceProblem = error.localizedDescription
@@ -365,7 +366,7 @@ final class CaptureModel: ObservableObject {
         try await process.ensure(
             service: serviceLocation(),
             modelStatus: modelStatus,
-            offline: AppSettings.shared.value.offline)
+            offline: settings.value.offline)
     }
 
     private func noteLevel(_ peak: Float) {
@@ -379,7 +380,7 @@ final class CaptureModel: ObservableObject {
     }
 
     func applyOverlay() {
-        let value = AppSettings.shared.value
+        let value = settings.value
         subtitlePanel.apply(
             fontSize: value.subtitleFontSize,
             opacity: value.subtitleOpacity,
@@ -600,12 +601,12 @@ struct AudioSubApp: App {
 
     var body: some Scene {
         MenuBarExtra("AudioSub", systemImage: root.model.symbolName) {
-            PanelView(model: root.model)
+            PanelView(model: root.model, settings: root.settings)
         }
         .menuBarExtraStyle(.window)
 
         Window("Субтитры", id: MainWindow.windowID) {
-            MainWindow(model: root.model)
+            MainWindow(model: root.model, settings: root.settings)
         }
         .defaultSize(width: 1120, height: 720)
         .windowResizability(.contentMinSize)
@@ -622,7 +623,7 @@ struct AudioSubApp: App {
 
 private struct PanelView: View {
     @ObservedObject var model: CaptureModel
-    @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject var settings: AppSettings
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {

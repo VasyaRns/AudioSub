@@ -56,6 +56,7 @@ struct MainWindow: View {
     static let windowID = "library"
 
     @ObservedObject var model: CaptureModel
+    @ObservedObject var settings: AppSettings
     @StateObject private var history = HistoryStore()
     @State private var section = AppSection.dashboard
     @State private var health: ServiceHealth?
@@ -209,7 +210,7 @@ struct MainWindow: View {
             case .models:
                 ModelsPage(model: model)
             case .settings:
-                SettingsPage(model: model)
+                SettingsPage(model: model, settings: settings)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

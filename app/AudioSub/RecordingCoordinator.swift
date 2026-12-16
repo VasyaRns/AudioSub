@@ -6,14 +6,16 @@ import AppKit
 final class RecordingCoordinator {
     let capture: ScreenCaptureAudioSource
     let process: ServiceProcessManager
+    let settings: AppSettings
     private unowned let model: CaptureModel
 
     private static let maxRestarts = 3
     private static let restartWindow: TimeInterval = 60
 
-    init(capture: ScreenCaptureAudioSource, process: ServiceProcessManager, model: CaptureModel) {
+    init(capture: ScreenCaptureAudioSource, process: ServiceProcessManager, settings: AppSettings, model: CaptureModel) {
         self.capture = capture
         self.process = process
+        self.settings = settings
         self.model = model
     }
 
@@ -31,7 +33,7 @@ final class RecordingCoordinator {
             model.stepRecording(.rejectStart(message: "Нет модели. Нажмите «Установить».", canOpenSettings: false))
             return
         }
-        let prefs = AppSettings.shared.value
+        let prefs = settings.value
         if prefs.audioSource == "applications" {
             if !ScreenCaptureAudioSource.supportsApplicationFilter {
                 model.stepRecording(.rejectStart(message: "Этот захват не умеет выбирать приложения.", canOpenSettings: false))
@@ -173,7 +175,7 @@ final class RecordingCoordinator {
         let endpoint = try await process.ensure(
             service: service,
             modelStatus: model.modelStatus,
-            offline: AppSettings.shared.value.offline)
+            offline: settings.value.offline)
         guard id == model.connection else { throw CancellationError() }
         let socket = SubtitleSocket(
             port: endpoint.wsPort,

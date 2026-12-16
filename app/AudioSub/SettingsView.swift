@@ -4,7 +4,7 @@ import SwiftUI
 
 struct SettingsPage: View {
     @ObservedObject var model: CaptureModel
-    @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject var settings: AppSettings
     @State private var glossaryOpen = false
     @State private var appsOpen = false
     @State private var recordingHotKey = false

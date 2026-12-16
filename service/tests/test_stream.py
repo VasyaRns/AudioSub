@@ -37,6 +37,11 @@ def feed_all(segmenter: Segmenter, data: bytes) -> list:
     return phrases
 
 
+def test_default_phrase_cap_is_twelve_seconds():
+    assert server.DEFAULT_MAX_PHRASE_S == 12
+    assert Segmenter(loudness_vad)._max_phrase == 12 * SAMPLE_RATE
+
+
 def test_pause_closes_phrase_only_after_400ms():
     segmenter = Segmenter(loudness_vad)
     assert feed_all(segmenter, pcm(1.0, False) + pcm(1.0, True) + pcm(0.3, False)) == []

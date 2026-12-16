@@ -119,7 +119,7 @@ class Segmenter:
         probability: Probability,
         *,
         pause_ms: float = 400,
-        max_phrase_s: float = 25,
+        max_phrase_s: float = 12,
         threshold: float = 0.5,
         min_speech_ms: float = 250,
         preroll_ms: float = 100,

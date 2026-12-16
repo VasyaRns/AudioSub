@@ -11,9 +11,11 @@
 - [x] Зафиксирован технический долг в `docs/architecture/PROJECT_AUDIT.md`
 - [x] Подготовлена целевая архитектура `docs/architecture/TARGET_ARCHITECTURE.md`
 - [x] Подготовлены структура и дорожная карта
-- [ ] План подтверждён владельцем
+- [x] План подтверждён владельцем
 
-Статус: In Progress
+Статус: Completed
+
+Ветка `refactor/architecture` создана от `main`. Документы этапа 0 закоммичены в неё (`dbdadd4`). В `main` не сливалось.
 
 Проверки этого прохода (16 декабря 2026):
 
@@ -23,14 +25,16 @@
 
 ## Этап 1. Тестирование
 
-- [ ] Создан Swift Test Target
-- [ ] Подключены существующие тесты
+- [x] Создан Swift Test Target `AudioSubTests`
+- [x] Подключены существующие тесты `MatchSpans` и `OverlayLayout`
 - [ ] Настроен CI для pytest
 - [ ] `xcodebuild` в CI
 
-Статус: Not Started
+Статус: In Progress
 
-`xcodebuild` в CI заранее считается заблокированным, пока нет macOS runner. Это не отменяет локальный `xcodebuild test` как приёмку этапа.
+Локально `xcodebuild test` (Debug, Team ID `79KG28A6K5`) — **TEST SUCCEEDED**: `testMatchSpansAndHistoryFormat` и `testOverlayLayout`. Pytest — 150 passed.
+
+Файл `.github/workflows/pytest.yml` добавлен. На GitHub он не запускался: ветка не пушилась. Поэтому пункт CI не отмечен. `xcodebuild` в CI — Blocked, пока нет macOS runner.
 
 ## Этап 2. Жизненный цикл записи
 

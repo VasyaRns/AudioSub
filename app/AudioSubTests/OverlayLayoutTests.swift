@@ -1,20 +1,17 @@
 import AppKit
+import XCTest
+@testable import AudioSub
 
-@main
-struct OverlayLayoutTest {
-    static func main() {
-        run()
+final class OverlayLayoutTests: XCTestCase {
+    func testOverlayLayout() {
+        exercise()
     }
-}
 
-private func check(_ condition: Bool, _ message: String) {
-    if !condition {
-        fputs("FAIL \(message)\n", stderr)
-        exit(1)
+    private func check(_ condition: Bool, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(condition, message, file: file, line: line)
     }
-}
 
-private func run() {
+    private func exercise() {
     let sentence = "Это достаточно длинное предложение для переноса строки."
     let five = Array(repeating: sentence, count: 5).joined(separator: " ")
     let packed = SubtitleLines.layout(
@@ -125,10 +122,9 @@ private func run() {
             fragments: fitted.snapshot.fragments,
             fitFloor: fitted.result.fontSize))
     check(shrunk.result.fontSize <= fitted.result.fontSize, "во время гипотезы шрифт не растёт обратно")
+    }
 
-    print("ok")
-}
-
-private func check(text: String, hasSuffix suffix: String, _ message: String) {
-    check(text.hasSuffix(suffix), message)
+    private func check(text: String, hasSuffix suffix: String, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        check(text.hasSuffix(suffix), message, file: file, line: line)
+    }
 }

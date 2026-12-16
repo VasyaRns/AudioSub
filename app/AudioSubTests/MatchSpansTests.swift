@@ -1,21 +1,16 @@
-import Darwin
-import Foundation
+import XCTest
+@testable import AudioSub
 
-@main
-struct MatchSpansTest {
-    static func main() {
-        run()
+final class MatchSpansTests: XCTestCase {
+    func testMatchSpansAndHistoryFormat() {
+        exercise()
     }
-}
 
-private func check(_ condition: Bool, _ message: String) {
-    if !condition {
-        fputs("FAIL \(message)\n", stderr)
-        exit(1)
+    private func check(_ condition: Bool, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(condition, message, file: file, line: line)
     }
-}
 
-private func run() {
+    private func exercise() {
     // Список считал строки, где запрос встречается как подстрока: обе «неприложение» давали 2.
     // Сравнение с целым словом давало читалке 0. Оба экрана зовут MatchSpans.count.
     let falseHits = ["неприложение слева", "неприложение справа"]
@@ -126,6 +121,5 @@ private func run() {
         line(1_399, 1_800, "ещё в абзаце"),
     ])
     check(tight.count == 1, "999 мс после точки не рвёт абзац")
-
-    print("ok")
+    }
 }

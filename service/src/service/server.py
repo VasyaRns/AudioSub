@@ -7,7 +7,7 @@ import socket
 import sys
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -57,6 +57,38 @@ def is_short_final(text: str, start: float, end: float) -> bool:
     return end - start < 0.4
 
 
+def is_latin_noise(text: str, keep: Collection[str] = ()) -> bool:
+    """До двух слов и шести латинских букв. Такой текст не пишем, если это не термин из глоссария."""
+
+    tokens = text.split()
+    if not tokens or len(tokens) > 2:
+        return False
+    letters = [char for char in text if char.isalpha()]
+    if not letters or len(letters) > 6 or any(not char.isascii() for char in letters):
+        return False
+    plain = _without_outer_marks(text)
+    return all(_without_outer_marks(item) != plain for item in keep)
+
+
+def _without_outer_marks(text: str) -> str:
+    chars = list(text.strip())
+    while chars and not chars[0].isalnum():
+        del chars[0]
+    while chars and not chars[-1].isalnum():
+        del chars[-1]
+    return "".join(chars).casefold()
+
+
+def _glossary_keep(document) -> tuple[str, ...]:
+    if not document:
+        return ()
+    return tuple(
+        rule["to"]
+        for rule in document.get("glossary") or ()
+        if isinstance(rule, dict) and isinstance(rule.get("to"), str) and rule["to"].strip()
+    )
+
+
 @dataclass
 class Pending:
     start: float
@@ -69,6 +101,8 @@ class Pending:
     captured: float | None = None
     phrase_s: float | None = None
     compute_s: float | None = None
+    # Продолжение уже выпущенного куска: на стыке снимается повтор.
+    continues: bool = False
 
 
 def _pending(phrase: Phrase, closed: float) -> Pending:
@@ -253,9 +287,13 @@ async def _serve_connection(
     last_generation = -1
     prefix = StablePrefix()
     hypothesis_ms = step_ms(partial_interval_ms)
+    # Открытая фраза продолжает кусок, который уже ушёл после принудительной резки.
+    carry = False
 
-    async def emit_final(item: Pending) -> None:
-        nonlocal epoch, last_partial_n
+    async def emit_final(item: Pending, cut: bool = False) -> None:
+        nonlocal epoch, last_partial_n, carry
+        item.continues = carry
+        carry = cut
         epoch += 1
         last_partial_n = 0
         prefix.reset()
@@ -298,6 +336,7 @@ async def _serve_connection(
         tail_origin = origin
 
         async def run_partial() -> None:
+            continues = carry
             started = time.perf_counter()
             words: tuple = ()
             # to_thread копирует контекст, поэтому флаг виден внутри session.run гипотезы.
@@ -333,6 +372,7 @@ async def _serve_connection(
                         time.monotonic(),
                         text=text,
                         partial=True,
+                        continues=continues,
                         captured=captured,
                         phrase_s=phrase_s,
                         compute_s=compute_s,
@@ -368,7 +408,7 @@ async def _serve_connection(
             bounds = segmenter.commit(generation, count)
             if bounds is None:
                 return
-            await emit_final(Pending(bounds[0], bounds[1], closed, text=text))
+            await emit_final(Pending(bounds[0], bounds[1], closed, text=text), cut=True)
 
         split_task = asyncio.create_task(run_split())
 
@@ -427,8 +467,14 @@ async def _expand(item: Pending, timed: TimedRecognize | None, max_samples: int)
         return [item]
     pieces = await asyncio.to_thread(split_long, item.samples, timed, max_samples)
     return [
-        Pending(item.start + start / SAMPLE_RATE, item.start + end / SAMPLE_RATE, item.closed, text=text)
-        for start, end, text in pieces
+        Pending(
+            item.start + start / SAMPLE_RATE,
+            item.start + end / SAMPLE_RATE,
+            item.closed,
+            text=text,
+            continues=item.continues if index == 0 else True,
+        )
+        for index, (start, end, text) in enumerate(pieces)
     ]
 
 
@@ -467,11 +513,14 @@ async def _send_transcripts(
                 except Exception:
                     traceback.print_exc(file=sys.stderr)
             document = settings.load() if settings is not None else None
+            drop_short = True if document is None else bool(document.get("drop_short_phrases", True))
             if text:
                 text = polish(text)
             if text and document is not None:
                 text = apply_glossary(text, document["glossary"])
-            if text and last_final:
+            if text and drop_short and is_latin_noise(text, _glossary_keep(document)):
+                text = ""
+            if text and last_final and part.continues:
                 text = continue_phrase(last_final, text)
             if not text:
                 # Финал пустой, а гипотеза уже на экране: пустая гипотеза стирает черновую строку.
@@ -486,7 +535,6 @@ async def _send_transcripts(
             draft_shown = part.partial
             # Гипотеза не пишется в файл: её сменит следующая или финал с тем же id.
             # Короткий финал уходит в сокет, но не в файл и базу: окно его ещё показывает.
-            drop_short = True if document is None else bool(document.get("drop_short_phrases", True))
             persist = (
                 not part.partial
                 and journal is not None

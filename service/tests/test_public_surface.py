@@ -1,7 +1,7 @@
 """Имена, которые импортируют server, api, main и тесты, остаются на service.index."""
 
 import service.index as index
-from service.library import health, text
+from service.library import health, journal, text
 
 # server.py, api.py, main.py и тесты. Приватные — PROJECT_STRUCTURE.md.
 _CALLERS = (
@@ -94,6 +94,26 @@ def test_text_names_are_the_library_module():
         assert getattr(index, name) is getattr(text, name)
 
 
+_JOURNAL = (
+    "Journal",
+    "folder_path",
+    "database_path",
+    "_SCHEMA",
+    "_ensure",
+    "_remember",
+    "_delete_session",
+    "_delete_all",
+    "_session_dict",
+    "_require_id",
+    "_append_text",
+)
+
+
 def test_health_names_are_the_library_module():
     for name in _HEALTH:
         assert getattr(index, name) is getattr(health, name)
+
+
+def test_journal_names_are_the_library_module():
+    for name in _JOURNAL:
+        assert getattr(index, name) is getattr(journal, name)

@@ -1,7 +1,7 @@
 """Имена, которые импортируют server, api, main и тесты, остаются на service.index."""
 
 import service.index as index
-from service.library import text
+from service.library import health, text
 
 # server.py, api.py, main.py и тесты. Приватные — PROJECT_STRUCTURE.md.
 _CALLERS = (
@@ -80,6 +80,20 @@ def test_private_names_stay_on_index():
     assert missing == []
 
 
+_HEALTH = (
+    "percentile",
+    "service_cpu_percent",
+    "_AUDIO_FRESH_S",
+    "_disk_free",
+    "_usage",
+)
+
+
 def test_text_names_are_the_library_module():
     for name in _TEXT:
         assert getattr(index, name) is getattr(text, name)
+
+
+def test_health_names_are_the_library_module():
+    for name in _HEALTH:
+        assert getattr(index, name) is getattr(health, name)

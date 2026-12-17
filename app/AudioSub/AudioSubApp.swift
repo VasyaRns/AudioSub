@@ -481,6 +481,7 @@ final class StatusBarQuitMenu: NSObject {
     private var legacyTarget: AnyObject?
     private var legacyAction: Selector?
     private var showingMenu = false
+    private var menuScheduled = false
     private var watcher: Task<Void, Never>?
     private var rightClickMonitor: Any?
 
@@ -536,7 +537,7 @@ final class StatusBarQuitMenu: NSObject {
 
     @objc private func legacyClick(_ sender: NSStatusBarButton) {
         if Self.isSecondaryClick {
-            showMenu()
+            scheduleMenu()
             return
         }
         guard let legacyTarget, let legacyAction else { return }
@@ -547,21 +548,44 @@ final class StatusBarQuitMenu: NSObject {
         guard rightClickMonitor == nil else { return }
         rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown]) { [weak self] event in
             guard let self, let button = self.item?.button, event.window === button.window else { return event }
-            // Меню внутри монитора событий открывает вложенный цикл и роняет клик. Показ — на следующем проходе.
-            DispatchQueue.main.async { self.showMenu() }
+            // Меню внутри монитора событий открывает вложенный цикл и роняет клик.
+            self.scheduleMenu()
             return nil
         }
     }
 
+    /// Пока правая кнопка зажата, пункт оказывается под курсором и отпускание жмёт «Выйти».
+    private func scheduleMenu() {
+        guard !menuScheduled else { return }
+        menuScheduled = true
+        revealMenuAfterRelease()
+    }
+
+    private func revealMenuAfterRelease() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if Self.mouseHeld {
+                self.revealMenuAfterRelease()
+                return
+            }
+            self.menuScheduled = false
+            self.showMenu()
+        }
+    }
+
     private func showMenu() {
-        guard !showingMenu, let button = item?.button else { return }
+        guard !showingMenu, let button = item?.button, let window = button.window else { return }
         showingMenu = true
         defer { showingMenu = false }
         let menu = NSMenu()
+        menu.autoenablesItems = false
         let quit = NSMenuItem(title: "Выйти", action: #selector(quit(_:)), keyEquivalent: "q")
         quit.target = self
+        quit.isEnabled = true
         menu.addItem(quit)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: button)
+        let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        // Верх меню — нижний край иконки, сама кнопка остаётся на месте.
+        menu.popUp(positioning: nil, at: NSPoint(x: frame.minX, y: frame.minY), in: nil)
     }
 
     @objc private func quit(_ sender: Any?) {
@@ -585,6 +609,10 @@ final class StatusBarQuitMenu: NSObject {
             return false
         }
     }
+
+    private static var mouseHeld: Bool {
+        NSEvent.pressedMouseButtons & ((1 << 0) | (1 << 1)) != 0
+    }
 }
 
 @available(macOS 27, *)
@@ -592,7 +620,7 @@ extension StatusBarQuitMenu: @preconcurrency NSStatusItemExpandedInterfaceDelega
     func statusItem(_ statusItem: NSStatusItem, didBegin session: NSStatusItemExpandedInterfaceSession) {
         if Self.isSecondaryClick {
             session.cancel()
-            showMenu()
+            scheduleMenu()
             return
         }
         (wrapped as? NSStatusItemExpandedInterfaceDelegate)?

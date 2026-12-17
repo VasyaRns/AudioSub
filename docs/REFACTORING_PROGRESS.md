@@ -156,7 +156,22 @@ pytest на Linux не собирается: `service/src/service/debug.py` пр
 
 ## Этап 6. Python
 
-Статус: Not Started
+- [x] Тест поверхности импорта: имена `server`, `api`, `main` и тестов, плюс приватные имена из `PROJECT_STRUCTURE.md`
+- [x] Разбор файла в `service/library/text.py`. `service.index` реэкспортирует те же объекты
+- [x] Процентиль, CPU и свободное место в `service/library/health.py`. Формулы не смешаны с `freshness`, `hub` и `debug`
+- [x] Журнал в `service/library/journal.py`. Патч `service.index._disk_free` до журнала не доходит: таких патчей в тестах нет
+- [x] Правила фразы в `service/filters.py`. На `server` те же имена. Кадр `id` / `start` / `end` / `text` / `partial` и текст `end` не менялись
+- [x] `hub.py` и `registry.py` не раскладывались
+
+Статус: Completed
+
+Проверки (17 декабря 2026):
+
+- `cd service && uv run pytest -q` — 156 passed, 1 skipped, 1 warning. Пропуск прежний: `tests/test_debug.py`, psutil не отдал потоки процесса
+- Смоук `UV_PROJECT_ENVIRONMENT` во временный каталог, `uv sync --no-editable --no-dev --frozen`: `service.index`, `service.library` и `service.filters` импортируются из `site-packages`. Проектный `.venv` остался на `src/service/index.py`
+- `xcodebuild ... -configuration Debug ... build` — **BUILD SUCCEEDED**. В бандле есть `library/text.py`, `health.py`, `journal.py` и `filters.py`
+
+`service/API.md` не менялся. Живой сокет и HTTP из приложения в этом проходе не включались.
 
 ## Этап 7. Подпись и песочница
 

@@ -334,7 +334,7 @@ struct ModelsPage: View {
         phase = .checking
         notice = ""
         do {
-            let inspection = try await ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
+            let inspection = try await endpoint.client()
                 .inspectModel(url: url, token: HuggingFaceToken.read())
             phase = .ready(inspection)
         } catch {
@@ -348,7 +348,7 @@ struct ModelsPage: View {
             return
         }
         phase = .downloading(inspection, received: 0, total: inspection.sizeBytes)
-        let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
+        let api = endpoint.client()
         let token = HuggingFaceToken.read()
         downloadTask = Task {
             do {
@@ -383,7 +383,7 @@ struct ModelsPage: View {
         }
         notice = ""
         do {
-            try await ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
+            try await endpoint.client()
                 .checkModelUpdates(token: HuggingFaceToken.read())
             await model.refresh()
             let updates = model.models.contains { $0.update == true }

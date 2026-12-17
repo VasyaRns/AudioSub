@@ -17,7 +17,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "httpx==0.29.0",
+    "httpx2==2.18.1",
     "pytest>=8",
 ]
 

@@ -4,6 +4,11 @@ struct ServiceEndpoint: Equatable {
     var wsPort: Int
     var httpBase: URL
     var token: String
+
+    /// Клиент этого процесса. Экраны не собирают адрес и токен сами.
+    func client() -> ServiceAPI {
+        ServiceAPI(base: httpBase, token: token)
+    }
 }
 
 struct ServiceHealth: Decodable {

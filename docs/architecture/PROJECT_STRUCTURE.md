@@ -1,20 +1,30 @@
 # Структура проекта
 
-Целевое дерево из постановки сопоставлено с файлами, которые есть сейчас. Пустые папки не создаются. Файл переезжает в том этапе, где у него меняется ответственность или когда каталог уже оправдан соседним кодом.
+Целевое дерево из постановки сопоставлено с планом этапа 0. Пустые папки не создаются. Файл переезжает в том этапе, где у него меняется ответственность или когда каталог уже оправдан соседним кодом. Фактическое дерево на 17 декабря 2026 — в разделе «Как есть» и в `FINAL_REPORT.md`.
 
 До этапа с подпапками новые Swift-файлы лежат в плоском `app/AudioSub/`, а `project.pbxproj` получает file ref. Подпапки и группы Xcode — отдельный коммит после зелёной сборки плоского разреза. `private` тип в другой файл не переносится: доступ придётся расширить, это уже не перенос.
 
 ## Как есть
 
 ```text
-app/AudioSub/                 один таргет, 17 файлов, 7670 строк
-app/AudioSubTests/            вне таргета, 2 файла
+app/AudioSub/                 один таргет, 24 файла, 8511 строк
+  App/AppCompositionRoot.swift
+  Features/Recording/         RecordingPhase, RecordingCoordinator, LiveOverlay
+  Features/Dashboard/         DashboardView
+  Features/History/           HistoryView, HistoryStore, TranscriptEdits
+  Features/Models/            ModelsView, ModelLibrary
+  Features/Settings/          AppSettings, SettingsView
+  DesignSystem/               Tokens.swift, Styles.swift
+  Infrastructure/             AudioCapture, Transcription, Networking, Process, Installation
+  плоские файлы               AudioSubApp, HistoryFormat, MatchSpans, TranscriptFile, SubtitlePanel
+app/AudioSubTests/            таргет AudioSubTests, 4 файла, 532 строки
 app/AudioSub.xcodeproj
 app/Signing.xcconfig          Team ID и Apple Development
-service/src/service/          плоский пакет
-service/tests/
+service/src/service/          library/, filters.py; hub.py и registry.py плоские
+service/tests/                10 файлов, 2946 строк
 service/pyproject.toml        uv_build, без списка модулей
 service/API.md                контракт HTTP и WebSocket
+.github/workflows/            pytest.yml, xcode.yml
 docs/AUDIT.md docs/QA.md docs/PERF.md
 ```
 
@@ -22,7 +32,7 @@ docs/AUDIT.md docs/QA.md docs/PERF.md
 
 ## Куда что встанет
 
-Путь справа — будущий. Пока этап не наступил, файл остаётся на месте.
+Колонка «Сейчас» — расположение на этапе 0. Колонка «Будет» — план. Куда файл уехал на самом деле, видно в дереве выше.
 
 | Сейчас | Будет | Этап | Зачем |
 | --- | --- | --- | --- |
@@ -89,4 +99,4 @@ service/
 - фаза Bundle service: `pyproject.toml`, `uv.lock`, `.python-version`, каталог `src`;
 - установка в `~/Library/Application Support/AudioSub` через `Installer`, не в подписанный бандл;
 - `ENABLE_USER_SCRIPT_SANDBOXING = NO` у таргета, иначе фаза копирования не пишет в бандл;
-- `ENABLE_APP_SANDBOX = NO` до отдельного решения в этапе 7.
+- `ENABLE_APP_SANDBOX = NO`. Этап 7 флаг не включил: причины и шаги выпуска — в `docs/architecture/SIGNING.md`.

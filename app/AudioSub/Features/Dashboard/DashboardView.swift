@@ -225,7 +225,7 @@ struct MainWindow: View {
             appCPU = AppCPU.sample()
             await model.prepareService()
             if let endpoint = model.endpoint {
-                let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
+                let api = endpoint.client()
                 health = try? await api.health()
                 stats = try? await api.stats(days: 7)
             } else {

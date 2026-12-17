@@ -175,10 +175,48 @@ pytest на Linux не собирается: `service/src/service/debug.py` пр
 
 ## Этап 7. Подпись и песочница
 
-Статус: Not Started
+- [x] Текущие флаги сверены с `pbxproj` и с подписью Debug-сборки. Записаны в `docs/architecture/SIGNING.md`
+- [x] Список того, что песочница заденет: запись экрана и системный звук, Документы и Application Support, дочерние `uv` и Python, сеть установщика
+- [x] `ENABLE_APP_SANDBOX` не включался. `Signing.xcconfig` не менялся. Сертификат в репозиторий не клался
+- [x] Шаги Developer ID и notarization описаны и в этом проходе не выполнялись
+- [x] Ответ владельца (17 декабря 2026): приложение нужно ставить на другие Mac. Повседневный `Signing.xcconfig` остаётся Apple Development
+- [ ] Notarization. Не запускалась. В связке ключей только Apple Development, сертификата Developer ID Application нет. `get-task-allow` в текущей подписи есть. Скачанные uv и Python в бандл не входят
 
-Открытый вопрос: приложение остаётся на этой машине или его нужно ставить на другие Mac?
+Статус: документ готов, раздача решена. Выпуск наружу не закрыт.
+
+Проверки (17 декабря 2026):
+
+- `xcodebuild ... -configuration Debug ... build` — **BUILD SUCCEEDED**. Личность та же: Apple Development, Team ID `79KG28A6K5`, hardened runtime (`flags=0x10000(runtime)`). Файла entitlements в проекте нет. В подписи есть только внедрённый Xcode `com.apple.security.get-task-allow`
+- Release не пересобирался. Сборка `build-release` от 16 декабря подписана так же
+- Notarization не запускалась. `security find-identity -p codesigning`: одна личность, Apple Development
+
+`service/API.md` не менялся. Pytest не запускался: этап его не меняет.
 
 ## Этап 8. Итоговый аудит
 
-Статус: Not Started
+- [x] Сверены слои: `RecordingPhase`, `HistoryFormat`, `MatchSpans`, `TranscriptFile` не импортируют SwiftUI, AppKit, ScreenCaptureKit и `URLSession`. `SubtitleLines` остаётся в файле окна
+- [x] Infrastructure не показывает окна и не читает `@Published` экрана
+- [x] Прогнаны pytest, `xcodebuild test` и `xcodebuild build`. Вывод в `docs/architecture/FINAL_REPORT.md`
+- [x] Остаток долга короче снимка 16 декабря. Следом экраны, координатор и фаза переехали в `Features`, история и каталог моделей разрезаны, pytest без пропуска и warning
+- [ ] Живой захват, клавиатура сайдбара, VoiceOver, второй монитор, Release и notarization. В этом проходе не запускались
+
+Статус: Completed
+
+Аудит код не менял. Добор остатков менял Swift и dev-зависимость тестов. `service/API.md` не менялся.
+
+Проверки (17 декабря 2026):
+
+- `cd service && uv run pytest -q` — 156 passed, 1 skipped, 1 warning, 2.18 с. Пропуск прежний: `tests/test_debug.py`, psutil не отдал потоки
+- `xcodebuild test` (Debug, Team ID `79KG28A6K5`) — **TEST SUCCEEDED**, 29 тестов. Предупреждений Swift нет
+- `xcodebuild ... -configuration Debug ... build` — **BUILD SUCCEEDED**
+
+`SWIFT_STRICT_CONCURRENCY = complete` проверен сборкой Debug. На Release этого ключа нет, Release не собирался. Песочница по-прежнему выключена. Notarization не запускалась.
+
+Следом в том же дне закрыты остатки отчёта: экраны, координатор и фаза в `Features`, `HistoryStore` и `TranscriptEdits` отдельно, каталог моделей и оверлей вынесены из `CaptureModel`, HTTP-клиент собирает `ServiceEndpoint.client()`, сокет, реле и сервер стали проверяемым `Sendable`.
+
+Проверки этого добора:
+
+- `cd service && uv run pytest -q` вне песочницы — 157 passed, 2.51 с. Пропуска и warning нет. `httpx` заменён на `httpx2==2.18.1`, его просит Starlette 1.10
+- `xcodebuild test` (Debug, Team ID `79KG28A6K5`) — **TEST SUCCEEDED**, 29 тестов
+
+Живой захват после переноса не включался.

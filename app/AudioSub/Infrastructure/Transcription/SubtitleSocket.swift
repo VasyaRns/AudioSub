@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct Subtitle: Decodable, Equatable {
     var id: Int
@@ -22,11 +23,35 @@ struct Subtitle: Decodable, Equatable {
     }
 }
 
+private enum SocketLink {
+    case open
+    /// Кадры больше не принимаются, ждём последние фразы и закрытие от сервиса.
+    case finishing
+    case closed
+}
+
+/// `URLSessionWebSocketTask` не `Sendable`. Он лежит внутри замка, сам класс компилятор проверяет.
+private struct SocketState {
+    var session: URLSession
+    var task: URLSessionWebSocketTask
+    var frames: AsyncStream<Data>
+    var framesContinuation: AsyncStream<Data>.Continuation
+    var onSubtitle: @MainActor (Subtitle) -> Void
+    var onDrop: @MainActor (TimeInterval) -> Void
+    var onFailure: @MainActor (String) -> Void
+    var pending = Data()
+    var link = SocketLink.open
+    var droppedFrames = 0
+    var reportedFrames = 0
+    var lastDropReport = Date.distantPast
+    var sendTask: Task<Void, Never>?
+    var receiveTask: Task<Void, Never>?
+    var pingTask: Task<Void, Never>?
+}
 
 /// WebSocket к сервису: звук уходит кадрами по 30 мс, ответы приходят JSON-строками.
-/// `pending` и `state` держит `NSLock`: `push` зовут с очереди захвата, `finish` и ping — из `Task`.
-/// `URLSessionWebSocketTask` остаётся на границе и сам по себе не `Sendable`, поэтому класс не проверяется компилятором.
-final class SubtitleSocket: @unchecked Sendable {
+/// `push` зовут с очереди захвата, `finish` и ping — из `Task`. Общее состояние в `OSAllocatedUnfairLock`.
+final class SubtitleSocket: Sendable {
     static let frameBytes = WAVWriter.sampleRate * 30 / 1000 * MemoryLayout<Int16>.size
     /// Около 3 с звука. Если сервис не успевает, старые кадры выбрасываются, а не копятся в памяти.
     static let queuedFrames = 100
@@ -37,29 +62,7 @@ final class SubtitleSocket: @unchecked Sendable {
     static let pingInterval: UInt64 = 5_000_000_000
     static let pingTimeout: TimeInterval = 10
 
-    private enum State {
-        case open
-        /// Кадры больше не принимаются, ждём последние фразы и закрытие от сервиса.
-        case finishing
-        case closed
-    }
-
-    private let session: URLSession
-    private let task: URLSessionWebSocketTask
-    private let frames: AsyncStream<Data>
-    private let framesContinuation: AsyncStream<Data>.Continuation
-    private let onSubtitle: @MainActor (Subtitle) -> Void
-    private let onDrop: @MainActor (TimeInterval) -> Void
-    private let onFailure: @MainActor (String) -> Void
-    private let lock = NSLock()
-    private var pending = Data()
-    private var state = State.open
-    private var droppedFrames = 0
-    private var reportedFrames = 0
-    private var lastDropReport = Date.distantPast
-    private var sendTask: Task<Void, Never>?
-    private var receiveTask: Task<Void, Never>?
-    private var pingTask: Task<Void, Never>?
+    private let box: OSAllocatedUnfairLock<SocketState>
 
     /// `onDrop` получает, сколько секунд звука выброшено с прошлого вызова; не чаще раза в секунду.
     init(
@@ -72,21 +75,29 @@ final class SubtitleSocket: @unchecked Sendable {
         guard let url = URL(string: "ws://127.0.0.1:\(port)") else {
             throw ServiceFailure(message: "Некорректный порт сокета: \(port)")
         }
-        session = URLSession(configuration: .ephemeral)
+        let session = URLSession(configuration: .ephemeral)
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        task = session.webSocketTask(with: request)
-        (frames, framesContinuation) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingNewest(Self.queuedFrames))
-        self.onSubtitle = onSubtitle
-        self.onDrop = onDrop
-        self.onFailure = onFailure
+        let task = session.webSocketTask(with: request)
+        let (frames, framesContinuation) = AsyncStream.makeStream(
+            of: Data.self,
+            bufferingPolicy: .bufferingNewest(Self.queuedFrames))
+        box = OSAllocatedUnfairLock(
+            uncheckedState: SocketState(
+                session: session,
+                task: task,
+                frames: frames,
+                framesContinuation: framesContinuation,
+                onSubtitle: onSubtitle,
+                onDrop: onDrop,
+                onFailure: onFailure))
     }
 
     func connect() {
+        let task = box.withLockUnchecked { $0.task }
+        let frames = box.withLockUnchecked { $0.frames }
         task.resume()
-        let task = task
-        let frames = frames
-        sendTask = Task { [weak self] in
+        let sendTask = Task { [weak self] in
             do {
                 for await frame in frames {
                     try await task.send(.data(frame))
@@ -98,7 +109,7 @@ final class SubtitleSocket: @unchecked Sendable {
                 await self?.failed(error)
             }
         }
-        receiveTask = Task { [weak self] in
+        let receiveTask = Task { [weak self] in
             let decoder = JSONDecoder()
             do {
                 while !Task.isCancelled {
@@ -109,13 +120,13 @@ final class SubtitleSocket: @unchecked Sendable {
                         throw ServiceFailure(message: "непонятный ответ сервиса")
                     }
                     guard let self else { return }
-                    await self.onSubtitle(subtitle)
+                    await self.deliver(subtitle)
                 }
             } catch {
                 await self?.failed(error)
             }
         }
-        pingTask = Task { [weak self] in
+        let pingTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: Self.pingInterval)
                 guard !Task.isCancelled, let self, self.isOpen() else { return }
@@ -125,11 +136,22 @@ final class SubtitleSocket: @unchecked Sendable {
                 }
             }
         }
+        box.withLockUnchecked { state in
+            state.sendTask = sendTask
+            state.receiveTask = receiveTask
+            state.pingTask = pingTask
+        }
+    }
+
+    private func deliver(_ subtitle: Subtitle) async {
+        let onSubtitle = box.withLockUnchecked { $0.onSubtitle }
+        await onSubtitle(subtitle)
     }
 
     /// Обработчик pong может не вызваться вовсе, если сервис завис, поэтому ответ ждётся не дольше `pingTimeout`.
     private func ping() async -> Bool {
-        await withCheckedContinuation { continuation in
+        let task = box.withLockUnchecked { $0.task }
+        return await withCheckedContinuation { continuation in
             let answer = OnceAnswer(continuation)
             task.sendPing { error in answer.resume(error == nil) }
             DispatchQueue.global().asyncAfter(deadline: .now() + Self.pingTimeout) { answer.resume(false) }
@@ -137,57 +159,51 @@ final class SubtitleSocket: @unchecked Sendable {
     }
 
     private func isOpen() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return state == .open
+        box.withLockUnchecked { $0.link == .open }
     }
 
     /// Вызывается с очереди захвата; режет произвольные куски на кадры ровно по 30 мс.
     func push(_ chunk: Data) {
-        lock.lock()
-        guard state == .open else {
-            lock.unlock()
-            return
-        }
-        pending.append(chunk)
-        var offset = pending.startIndex
-        var dropped = 0
-        while pending.endIndex - offset >= Self.frameBytes {
-            if case .dropped = framesContinuation.yield(pending.subdata(in: offset..<offset + Self.frameBytes)) {
-                dropped += 1
+        let report: TimeInterval? = box.withLockUnchecked { state in
+            guard state.link == .open else { return nil }
+            state.pending.append(chunk)
+            var offset = state.pending.startIndex
+            var dropped = 0
+            while state.pending.endIndex - offset >= Self.frameBytes {
+                if case .dropped = state.framesContinuation.yield(state.pending.subdata(in: offset..<offset + Self.frameBytes)) {
+                    dropped += 1
+                }
+                offset += Self.frameBytes
             }
-            offset += Self.frameBytes
-        }
-        if offset != pending.startIndex {
-            pending = pending.subdata(in: offset..<pending.endIndex)
-        }
-        var report: TimeInterval?
-        if dropped > 0 {
-            droppedFrames += dropped
+            if offset != state.pending.startIndex {
+                state.pending = state.pending.subdata(in: offset..<state.pending.endIndex)
+            }
+            guard dropped > 0 else { return nil }
+            state.droppedFrames += dropped
             let now = Date()
-            if now.timeIntervalSince(lastDropReport) >= 1 {
-                lastDropReport = now
-                report = Double(droppedFrames - reportedFrames) * 0.03
-                reportedFrames = droppedFrames
-            }
+            guard now.timeIntervalSince(state.lastDropReport) >= 1 else { return nil }
+            state.lastDropReport = now
+            let seconds = Double(state.droppedFrames - state.reportedFrames) * 0.03
+            state.reportedFrames = state.droppedFrames
+            return seconds
         }
-        lock.unlock()
-        if let report {
-            let onDrop = onDrop
-            Task { @MainActor in onDrop(report) }
-        }
+        guard let report else { return }
+        let onDrop = box.withLockUnchecked { $0.onDrop }
+        Task { @MainActor in onDrop(report) }
     }
 
     /// Досылает очередь кадров, просит сервис дораспознать хвост и ждёт, пока он отдаст последние фразы и закроет соединение.
     func finish() async {
         guard beginFinishing() else { return }
-        framesContinuation.finish()
+        let continuation = box.withLockUnchecked { $0.framesContinuation }
+        continuation.finish()
         let timeout = Task { [weak self] in
             try? await Task.sleep(nanoseconds: Self.finishTimeout)
             guard !Task.isCancelled else { return }
             self?.close()
         }
-        await receiveTask?.value
+        let receive = box.withLockUnchecked { $0.receiveTask }
+        await receive?.value
         timeout.cancel()
         close()
     }
@@ -198,39 +214,48 @@ final class SubtitleSocket: @unchecked Sendable {
     }
 
     private func beginFinishing() -> Bool {
-        lock.lock()
-        guard state == .open else {
-            lock.unlock()
-            return false
+        let tail = box.withLockUnchecked { state -> (AsyncStream<Data>.Continuation, Data)? in
+            guard state.link == .open else { return nil }
+            state.link = .finishing
+            let pending = state.pending
+            state.pending = Data()
+            return (state.framesContinuation, pending)
         }
-        state = .finishing
-        let tail = pending
-        pending = Data()
-        lock.unlock()
+        guard let tail else { return false }
         // Неполный кадр короче 30 мс тоже уходит: иначе последнее слово обрезается на остановке.
-        if !tail.isEmpty {
-            _ = framesContinuation.yield(tail)
+        if !tail.1.isEmpty {
+            _ = tail.0.yield(tail.1)
         }
         return true
     }
 
     /// Возвращает прежнее состояние.
-    private func markClosed() -> State {
-        lock.lock()
-        defer { lock.unlock() }
-        let previous = state
-        state = .closed
-        pending = Data()
-        return previous
+    private func markClosed() -> SocketLink {
+        box.withLockUnchecked { state in
+            let previous = state.link
+            state.link = .closed
+            state.pending = Data()
+            return previous
+        }
     }
 
     private func shutDown() {
-        framesContinuation.finish()
-        sendTask?.cancel()
-        receiveTask?.cancel()
-        pingTask?.cancel()
-        task.cancel(with: .normalClosure, reason: nil)
-        session.invalidateAndCancel()
+        let handles = box.withLockUnchecked { state in
+            (
+                state.framesContinuation,
+                state.sendTask,
+                state.receiveTask,
+                state.pingTask,
+                state.task,
+                state.session
+            )
+        }
+        handles.0.finish()
+        handles.1?.cancel()
+        handles.2?.cancel()
+        handles.3?.cancel()
+        handles.4.cancel(with: .normalClosure, reason: nil)
+        handles.5.invalidateAndCancel()
     }
 
     /// Во время `finish()` закрытие соединения сервисом — нормальный конец, а не сбой.
@@ -239,31 +264,33 @@ final class SubtitleSocket: @unchecked Sendable {
         guard previous != .closed else { return }
         shutDown()
         if previous == .open {
+            let onFailure = box.withLockUnchecked { $0.onFailure }
             await onFailure("Связь с сервисом прервалась: \(error.localizedDescription)")
         }
     }
 }
 
 /// Звук идёт с очереди захвата в текущий сокет. При перезапуске сервиса сокет меняется, а поток захвата остаётся тем же.
-/// Сокет и `onLevel` меняются под замком: кадр приходит не с главного актора. Компилятор этот замок не видит.
-final class AudioRelay: @unchecked Sendable {
-    private let lock = NSLock()
-    private var socket: SubtitleSocket?
+private struct RelayState: Sendable {
+    var socket: SubtitleSocket?
+    var onLevel: (@Sendable (Float) -> Void)?
+}
+
+final class AudioRelay: Sendable {
+    private let box = OSAllocatedUnfairLock(initialState: RelayState())
 
     func attach(_ socket: SubtitleSocket?) {
-        lock.lock()
-        self.socket = socket
-        lock.unlock()
+        box.withLock { $0.socket = socket }
     }
 
     /// Пик кадра 0…1. Дашборд рисует индикатор, не дожидаясь опроса /health.
-    var onLevel: (@Sendable (Float) -> Void)?
+    var onLevel: (@Sendable (Float) -> Void)? {
+        get { box.withLock { $0.onLevel } }
+        set { box.withLock { $0.onLevel = newValue } }
+    }
 
     func push(_ data: Data) {
-        lock.lock()
-        let socket = socket
-        let onLevel = onLevel
-        lock.unlock()
+        let (socket, onLevel) = box.withLock { ($0.socket, $0.onLevel) }
         socket?.push(data)
         onLevel?(Self.peak(data))
     }
@@ -280,19 +307,20 @@ final class AudioRelay: @unchecked Sendable {
 }
 
 /// Pong и таймаут зовут `resume` с разных очередей. Замок оставляет первый вызов, второй ничего не делает.
-private final class OnceAnswer: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Bool, Never>?
+/// `CheckedContinuation` не `Sendable`, поэтому состояние замка непроверяемое, а сам объект — да.
+private final class OnceAnswer: Sendable {
+    private let box: OSAllocatedUnfairLock<CheckedContinuation<Bool, Never>?>
 
     init(_ continuation: CheckedContinuation<Bool, Never>) {
-        self.continuation = continuation
+        box = OSAllocatedUnfairLock(uncheckedState: continuation)
     }
 
     func resume(_ value: Bool) {
-        lock.lock()
-        let continuation = continuation
-        self.continuation = nil
-        lock.unlock()
+        let continuation = box.withLockUnchecked { state -> CheckedContinuation<Bool, Never>? in
+            let current = state
+            state = nil
+            return current
+        }
         continuation?.resume(returning: value)
     }
 }

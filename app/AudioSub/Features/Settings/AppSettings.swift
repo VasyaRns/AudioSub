@@ -210,7 +210,7 @@ final class AppSettings: ObservableObject {
         guard !pulled else { return }
         pulled = true
         let generation = saveGeneration
-        let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
+        let api = endpoint.client()
         guard let remote = try? await api.settings() else {
             pulled = false
             return
@@ -286,7 +286,7 @@ final class AppSettings: ObservableObject {
         let generation = saveGeneration
         let snapshot = value
         if let endpoint = endpoint() {
-            let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
+            let api = endpoint.client()
             do {
                 let saved = try await api.saveSettings(snapshot)
                 guard generation == saveGeneration else { return }

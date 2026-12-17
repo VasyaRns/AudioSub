@@ -1,0 +1,354 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum ReaderMode: String {
+    case feed
+    case raw
+}
+
+struct HistoryGroup: Identifiable {
+    var id: String
+    var title: String
+    var rows: [HistoryRow]
+}
+
+struct HistoryRow: Identifiable {
+    var id: String { session.id }
+    var session: ServiceSession
+    var matchCount: Int
+    var snippet: String
+}
+
+@MainActor
+final class HistoryStore: ObservableObject {
+    @Published var query = ""
+    @Published var filter = HistoryRange.all
+    @Published var catalog: [ServiceSession] = []
+    @Published var hits: [SearchHit]?
+    @Published var details: [String: ServiceSessionDetail] = [:]
+    @Published var detailErrors: [String: String] = [:]
+    /// `nil` — markdown ещё не пришёл. Пустая строка — файл действительно пустой (SRT без фраз).
+    @Published var rawText: String?
+    @Published var rawError: String?
+    @Published var searchFailed = false
+    @Published var listFailed = false
+    @Published var selectedID: String?
+    @Published var mode = ReaderMode.feed
+    /// Лента склеивает фразы в абзацы. «Построчно» оставляет прежний вид, файл не меняется.
+    @Published var paragraphs = true
+    @Published var matchIndex = 0
+    @Published private(set) var committedQuery = ""
+
+    var endpoint: ServiceEndpoint?
+    private var searchGeneration = 0
+    private var reloadToken = 0
+
+    /// Пустой запрос сюда не доходит: сеть для поиска вызывается только с непустым `committedQuery`.
+    var searching: Bool { !committedQuery.isEmpty && !searchFailed }
+
+    func rows() -> [HistoryRow] {
+        let source: [ServiceSession]
+        if searching {
+            let allowed = Set((hits ?? []).map(\.sessionId))
+            source = catalog.filter { allowed.contains($0.id) }
+        } else {
+            source = catalog
+        }
+        return source.compactMap { session in
+            guard searching else {
+                return HistoryRow(session: session, matchCount: 0, snippet: "")
+            }
+            guard let detail = details[session.id] else { return nil }
+            let texts = detail.phrases.map(\.text)
+            let count = MatchSpans.count(in: texts, query: committedQuery)
+            guard count > 0 else { return nil }
+            return HistoryRow(
+                session: session,
+                matchCount: count,
+                snippet: HistoryFormat.firstSnippet(in: texts, query: committedQuery))
+        }
+    }
+
+    func groups() -> [HistoryGroup] {
+        var order: [String] = []
+        var buckets: [String: [HistoryRow]] = [:]
+        for row in rows() {
+            let key = HistoryFormat.groupKey(for: row.session.startedAt)
+            if buckets[key] == nil { order.append(key) }
+            buckets[key, default: []].append(row)
+        }
+        return order.map { key in
+            let sample = buckets[key]?.first?.session.startedAt ?? key
+            return HistoryGroup(id: key, title: HistoryFormat.groupTitle(for: sample), rows: buckets[key] ?? [])
+        }
+    }
+
+    var matchTotal: Int {
+        rows().reduce(0) { $0 + $1.matchCount }
+    }
+
+    /// Детали поиска ещё в пути: пустой список в этот момент не значит «ничего не найдено».
+    var loadingMatches: Bool {
+        guard searching else { return false }
+        let allowed = Set((hits ?? []).map(\.sessionId))
+        return catalog.contains { allowed.contains($0.id) && details[$0.id] == nil && detailErrors[$0.id] == nil }
+    }
+
+    /// Показать нечего, потому что детали найденных сессий не загрузились.
+    var matchesFailed: Bool {
+        guard searching, !loadingMatches, rows().isEmpty else { return false }
+        let allowed = Set((hits ?? []).map(\.sessionId))
+        return catalog.contains { allowed.contains($0.id) && details[$0.id] == nil && detailErrors[$0.id] != nil }
+    }
+
+    func selectedDetail() -> ServiceSessionDetail? {
+        guard let selectedID else { return nil }
+        return details[selectedID]
+    }
+
+    func scheduleSearch() {
+        searchGeneration += 1
+        let generation = searchGeneration
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            committedQuery = ""
+            hits = nil
+            searchFailed = false
+            matchIndex = 0
+            reloadToken += 1
+            return
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard generation == searchGeneration else { return }
+            committedQuery = trimmed
+            matchIndex = 0
+            await reload()
+        }
+    }
+
+    func commitSearchNow() async {
+        searchGeneration += 1
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            committedQuery = ""
+            hits = nil
+            searchFailed = false
+            matchIndex = 0
+            return
+        }
+        committedQuery = trimmed
+        matchIndex = 0
+        await reload()
+    }
+
+    func openSession(_ id: String) {
+        filter = .all
+        selectedID = id
+        matchIndex = 0
+        rawText = nil
+        rawError = nil
+        detailErrors[id] = nil
+    }
+
+    func select(_ id: String) {
+        guard selectedID != id else { return }
+        selectedID = id
+        matchIndex = 0
+        rawText = nil
+        rawError = nil
+        detailErrors[id] = nil
+        Task { await refreshSelection() }
+    }
+
+    func reload() async {
+        reloadToken += 1
+        let token = reloadToken
+        guard let api = api() else {
+            catalog = []
+            listFailed = true
+            if !committedQuery.isEmpty { searchFailed = true }
+            return
+        }
+        let bounds = filter.query()
+        var nextCatalog: [ServiceSession] = []
+        var failedList = false
+        do {
+            nextCatalog = try await api.sessions(from: bounds.from, to: bounds.to)
+        } catch {
+            failedList = true
+        }
+        var nextHits: [SearchHit]?
+        var failedSearch = false
+        if !committedQuery.isEmpty {
+            do {
+                nextHits = try await api.search(committedQuery)
+            } catch {
+                failedSearch = true
+            }
+        }
+        guard token == reloadToken else { return }
+        catalog = failedList ? [] : nextCatalog
+        listFailed = failedList
+        if committedQuery.isEmpty {
+            hits = nil
+            searchFailed = false
+        } else {
+            hits = nextHits
+            searchFailed = failedSearch
+        }
+        await refreshDetails(token: token, api: api)
+        guard token == reloadToken else { return }
+        if selectedID == nil, !listFailed {
+            selectedID = catalog.first?.id
+        }
+        await loadRaw(token: token, api: api)
+    }
+
+    func loadRawIfNeeded() async {
+        guard let api = api() else { return }
+        await loadRaw(token: reloadToken, api: api)
+    }
+
+    func rename(_ session: ServiceSession) {
+        guard !session.active else { return }
+        let current = HistoryFormat.hasCustomName(name: session.name, id: session.id, startedAt: session.startedAt) ? session.name : ""
+        guard let name = promptName(current: current) else { return }
+        do {
+            try TranscriptEdits.rename(id: session.id, to: name)
+        } catch {
+            showError(error.localizedDescription)
+            return
+        }
+        if let index = catalog.firstIndex(where: { $0.id == session.id }) {
+            catalog[index].name = name
+        }
+        if var detail = details[session.id] {
+            detail.session.name = name
+            details[session.id] = detail
+        }
+        rawText = nil
+        Task { await reload() }
+    }
+
+    func delete(_ session: ServiceSession) {
+        guard !session.active else { return }
+        guard confirmDelete() else { return }
+        do {
+            try TranscriptEdits.trash(id: session.id)
+        } catch {
+            showError(error.localizedDescription)
+            return
+        }
+        catalog.removeAll { $0.id == session.id }
+        details[session.id] = nil
+        if selectedID == session.id {
+            selectedID = catalog.first?.id
+            rawText = nil
+            rawError = nil
+            matchIndex = 0
+        }
+        Task { await reload() }
+    }
+
+    func markdown(for id: String) async -> String? {
+        if selectedID == id, let rawText { return rawText }
+        guard let api = api() else { return nil }
+        return try? await api.raw(id)
+    }
+
+    func showError(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
+    private func refreshSelection() async {
+        reloadToken += 1
+        let token = reloadToken
+        guard let api = api(), let id = selectedID else { return }
+        do {
+            let detail = try await api.session(id)
+            if token == reloadToken {
+                details[id] = detail
+                detailErrors[id] = nil
+            }
+        } catch {
+            if token == reloadToken { detailErrors[id] = error.localizedDescription }
+        }
+        await loadRaw(token: token, api: api)
+    }
+
+    private func refreshDetails(token: Int, api: ServiceAPI) async {
+        for id in detailIDs() {
+            guard token == reloadToken else { return }
+            do {
+                details[id] = try await api.session(id)
+                detailErrors[id] = nil
+            } catch {
+                detailErrors[id] = error.localizedDescription
+            }
+        }
+    }
+
+    private func loadRaw(token: Int, api: ServiceAPI) async {
+        guard mode == .raw, let id = selectedID else { return }
+        let text: String
+        do {
+            text = try await api.raw(id)
+        } catch {
+            guard token == reloadToken, selectedID == id else { return }
+            rawError = error.localizedDescription
+            return
+        }
+        guard token == reloadToken, selectedID == id else { return }
+        rawText = text
+        rawError = nil
+    }
+
+    private func detailIDs() -> [String] {
+        var ids: [String] = []
+        if let selectedID { ids.append(selectedID) }
+        if searching {
+            let allowed = Set(catalog.map(\.id))
+            ids.append(contentsOf: (hits ?? []).map(\.sessionId).filter { allowed.contains($0) })
+        }
+        var seen: [String] = []
+        for id in ids where !seen.contains(id) {
+            seen.append(id)
+        }
+        return seen
+    }
+
+    private func api() -> ServiceAPI? {
+        guard let endpoint else { return nil }
+        return endpoint.client()
+    }
+
+    private func promptName(current: String) -> String? {
+        let alert = NSAlert()
+        alert.messageText = "Переименовать"
+        alert.informativeText = "Название запишется первой строкой файла."
+        alert.addButton(withTitle: "Сохранить")
+        alert.addButton(withTitle: "Отмена")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = current
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+
+    private func confirmDelete() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Удалить запись?"
+        alert.informativeText = "Файл будет перемещён в Корзину."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Удалить")
+        alert.addButton(withTitle: "Отмена")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+}

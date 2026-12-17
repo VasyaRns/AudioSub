@@ -88,7 +88,7 @@ final class RecordingCoordinator {
             if let liveFailure = model.recordingSnapshot().liveFailure {
                 throw ServiceFailure(message: liveFailure)
             }
-            model.subtitlePanel.show()
+            model.overlay.show()
             model.stepRecording(.becameLive)
         } catch {
             await stopLive(graceful: false)
@@ -274,7 +274,7 @@ final class RecordingCoordinator {
         }
         model.socket?.close()
         model.socket = nil
-        model.subtitlePanel.hide()
+        model.overlay.hide()
         model.recordingStarted = nil
         model.liveLine = ""
         model.livePartial = ""

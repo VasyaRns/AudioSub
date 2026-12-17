@@ -18,6 +18,9 @@ final class AppCompositionRoot: ObservableObject {
         let model = CaptureModel(process: process, settings: settings)
         let recording = RecordingCoordinator(capture: capture, process: process, settings: settings, model: model)
         model.attach(recording)
+        GlobalHotKey.shared.handler = { [weak recording] in
+            Task { await recording?.toggleFromHotKey() }
+        }
         self.settings = settings
         self.process = process
         self.capture = capture

@@ -1,15 +1,10 @@
 import AppKit
+import Combine
 import SwiftUI
 
 enum SettingsKey {
     static let serviceDirectory = "serviceDirectory"
     static let offline = "offlineOnly"
-}
-
-enum ModelStatus: Equatable {
-    case unknown
-    case ready
-    case failed(String)
 }
 
 @MainActor
@@ -19,22 +14,16 @@ final class CaptureModel: ObservableObject {
             if restartAfterStop { restartServiceIfIdle() }
         }
     }
-    @Published private(set) var modelStatus: ModelStatus = .unknown
-    @Published private(set) var models: [ModelInfo] = []
-    @Published var selectedID = ""
-    @Published private(set) var isImporting = false
+    /// Каталог и установка. Экраны читают их через свойства ниже, чтобы наблюдать одну модель.
+    let library = ModelLibrary()
     /// Сколько секунд звука выброшено за сессию, потому что сервис не успевал.
     @Published var droppedSeconds: TimeInterval = 0
-    /// Нет Python сервиса или VAD в установке приложения.
-    @Published private(set) var needsInstall = false
-    /// «python|id» модели, которая уже загрузилась хотя бы раз.
-    private var loadedModel: String?
 
     let process: ServiceProcessManager
     let settings: AppSettings
     /// Координатор ставит корень сразу после `init`, до любых колбэков.
     private(set) var recording: RecordingCoordinator!
-    lazy var subtitlePanel = SubtitlePanel()
+    let overlay = LiveOverlay()
     var socket: SubtitleSocket?
     let relay = AudioRelay()
     /// Номер текущего подключения к сервису. Колбэки старого сервиса после перезапуска или остановки сравнивают его и молчат.
@@ -54,22 +43,32 @@ final class CaptureModel: ObservableObject {
     /// HTTP живого сервиса. Процесс не гасится между сессиями: дашборд ходит сюда и в простое.
     @Published var endpoint: ServiceEndpoint?
     @Published private(set) var serviceProblem: String?
+
+    func replaceServiceProblem(_ message: String?) {
+        serviceProblem = message
+    }
     @Published var recordingStarted: Date?
     @Published var meter = Array(repeating: CGFloat(0.15), count: 20)
     var levels = Array(repeating: CGFloat(0.15), count: 20)
     private var lastMeterUpdate = Date.distantPast
-    private var lastServiceAttempt = Date.distantPast
+    var lastServiceAttempt = Date.distantPast
     /// Без этого после сна дисплея macOS перестаёт отдавать системный звук.
     var noSleep: NSObjectProtocol?
     /// Ошибка, пришедшая, пока субтитры запускались или останавливались.
     private var liveFailure: String?
     private var startCancelled = false
-    /// Ответ `refresh()` применяется, только если после него не начался другой запрос состояния модели.
-    private var statusRequest = 0
     /// Перезапуск сервиса попросили во время записи: он выполнится, когда фаза выйдет из записи.
     private var restartAfterStop = false
-    /// Идущая проверка с загрузкой весов. Не отменяется вместе с окном: её же ждут панель и повторное открытие.
-    private var modelLoad: (key: String, task: Task<Void, Error>)?
+
+    var modelStatus: ModelStatus { library.modelStatus }
+    var models: [ModelInfo] { library.models }
+    var selectedID: String {
+        get { library.selectedID }
+        set { library.selectedID = newValue }
+    }
+    var isImporting: Bool { library.isImporting }
+    var needsInstall: Bool { library.needsInstall }
+    var canRepairModel: Bool { library.canRepairModel }
 
     var isBusy: Bool {
         if isImporting { return true }
@@ -111,7 +110,13 @@ final class CaptureModel: ObservableObject {
     init(process: ServiceProcessManager, settings: AppSettings) {
         self.process = process
         self.settings = settings
+        library.session = self
+        library.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }.store(in: &libraryWatch)
     }
+
+    private var libraryWatch = Set<AnyCancellable>()
 
     /// Связывает процесс с фасадом. Вызывает только корень, синхронно, до показа окон.
     func attach(_ recording: RecordingCoordinator) {
@@ -135,9 +140,6 @@ final class CaptureModel: ObservableObject {
         settings.endpoint = { [weak self] in self?.endpoint }
         settings.onChange = { [weak self] in self?.applyOverlay() }
         settings.onOfflineSaved = { [weak self] in self?.restartServiceIfIdle() }
-        GlobalHotKey.shared.handler = { [weak self] in
-            Task { await self?.recording.toggleFromHotKey() }
-        }
         settings.loadFromDisk()
         StatusBarQuitMenu.shared.watch(self)
         recording.startBuildWatch()
@@ -148,83 +150,9 @@ final class CaptureModel: ObservableObject {
         defaults.set(root, forKey: SettingsKey.serviceDirectory)
     }
 
-    func refresh() async {
-        statusRequest += 1
-        let request = statusRequest
-        let service = serviceLocation()
-        needsInstall = !Installation.standard.isServiceInstalled
-            || !FileManager.default.fileExists(atPath: Installation.standard.vad.path)
-        guard FileManager.default.isExecutableFile(atPath: service.python.path) else {
-            models = []
-            selectedID = ""
-            modelStatus = .failed(service.missingHint)
-            return
-        }
-        do {
-            let list = try await ServiceRunner.list(service: service)
-            guard request == statusRequest else { return }
-            models = list.models
-            selectedID = list.active
-        } catch {
-            guard request == statusRequest else { return }
-            models = []
-            selectedID = ""
-            modelStatus = .failed(error.localizedDescription)
-            return
-        }
-        guard !selectedID.isEmpty else {
-            modelStatus = .unknown
-            return
-        }
-        do {
-            try await verify(selectedID, service: service)
-            guard request == statusRequest else { return }
-            modelStatus = .ready
-            lastServiceAttempt = .distantPast
-        } catch {
-            guard request == statusRequest else { return }
-            modelStatus = .failed(error.localizedDescription)
-        }
-    }
+    func refresh() async { await library.refresh() }
 
-    /// Наличие файлов ещё не значит, что модель грузится: битые веса падают только при загрузке.
-    /// Загрузка — секунда и сотни мегабайт, поэтому один раз на модель, дальше хватает проверки файлов.
-    private func verify(_ id: String, service: ServiceLocation) async throws {
-        let key = "\(service.python.path)|\(id)"
-        while let load = modelLoad, load.key != key {
-            _ = try? await load.task.value
-        }
-        if let load = modelLoad {
-            try await load.task.value
-            return
-        }
-        guard loadedModel != key else {
-            do {
-                try await ServiceRunner.check(service: service)
-            } catch {
-                if loadedModel == key {
-                    loadedModel = nil
-                }
-                throw error
-            }
-            return
-        }
-        let task = Task { @MainActor in
-            defer { self.modelLoad = nil }
-            try await ServiceRunner.check(load: true, service: service)
-            self.loadedModel = key
-        }
-        modelLoad = (key, task)
-        try await task.value
-    }
-
-    /// Встроенную модель «Установить» перекачивает по SHA256; для своей модели кнопка не поможет.
-    var canRepairModel: Bool {
-        if case .failed = modelStatus, selectedID == Pinned.modelID {
-            return true
-        }
-        return false
-    }
+    func activate(_ id: String) async { await library.activate(id) }
 
     /// Кнопка «Установить» видна только при ошибке, которую чинит установщик: макет в покое её не показывает.
     var offersInstall: Bool {
@@ -235,45 +163,6 @@ final class CaptureModel: ObservableObject {
     var isInstalling: Bool {
         if case .installing = phase { return true }
         return false
-    }
-
-    func activate(_ id: String) async {
-        guard !id.isEmpty else { return }
-        let service = serviceLocation()
-        let previousModels = models
-        let previousID = selectedID
-        statusRequest += 1
-        selectedID = id
-        // Список на экране смотрит `ModelInfo.active`, а не `selectedID`. Без этого чек ждёт следующий `refresh`.
-        models = models.map { item in
-            var next = item
-            next.active = item.id == id
-            return next
-        }
-        do {
-            try await ServiceRunner.use(id: id, service: service)
-        } catch {
-            models = previousModels
-            selectedID = previousID
-            modelStatus = .failed(error.localizedDescription)
-            return
-        }
-        do {
-            try await verify(id, service: service)
-            modelStatus = .ready
-            if !isLive {
-                process.stop()
-                lastServiceAttempt = .distantPast
-                do {
-                    _ = try await ensureService()
-                    serviceProblem = nil
-                } catch {
-                    serviceProblem = error.localizedDescription
-                }
-            }
-        } catch {
-            modelStatus = .failed(error.localizedDescription)
-        }
     }
 
     func recordingSnapshot() -> RecordingSnapshot {
@@ -320,7 +209,7 @@ final class CaptureModel: ObservableObject {
             if !subtitle.text.isEmpty {
                 liveLine = subtitle.text
             }
-            subtitlePanel.showPartial(subtitle.text)
+            overlay.showPartial(subtitle.text)
             return
         }
         livePartial = ""
@@ -328,14 +217,14 @@ final class CaptureModel: ObservableObject {
             liveLine = subtitle.text
             savedPhraseTick += 1
         }
-        subtitlePanel.append(subtitle.text)
+        overlay.append(subtitle.text)
     }
 
     /// Первая запись списка — самая новая: сервис сортирует по `started_at DESC`.
     func refreshLastSession() async {
         await prepareService()
         guard let endpoint else { return }
-        let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
+        let api = endpoint.client()
         if let sessions = try? await api.sessions(from: nil, to: nil) {
             lastSession = sessions.first
         }
@@ -347,7 +236,7 @@ final class CaptureModel: ObservableObject {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled else { return }
             guard let endpoint else { continue }
-            let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
+            let api = endpoint.client()
             guard let health = try? await api.health() else { continue }
             await adoptBuild(health.build)
         }
@@ -398,47 +287,14 @@ final class CaptureModel: ObservableObject {
     }
 
     func applyOverlay() {
-        let value = settings.value
-        subtitlePanel.apply(
-            fontSize: value.subtitleFontSize,
-            opacity: value.subtitleOpacity,
-            lines: value.subtitleLines,
-            widthPercent: value.subtitleWidth,
-            fit: value.subtitleFit)
+        overlay.apply(settings.value)
     }
 
     func openSettings() {
         NSWorkspace.shared.open(CapturePermission.settingsURL)
     }
 
-    /// Скачивает и ставит всё нужное, затем регистрирует модель. Повторный запуск докачивает только недостающее.
-    func install() async {
-        guard !isBusy else { return }
-        guard let bundled = Bundle.main.url(forResource: "service", withExtension: nil) else {
-            stepRecording(.failInstall(message: "В приложении нет исходников сервиса: пересоберите его."))
-            return
-        }
-        let installation = Installation.standard
-        stepRecording(.beginInstall(InstallProgress(title: "Готовлю установку")))
-        do {
-            try await Installer.install(into: installation, bundledService: bundled) { [weak self] progress in
-                Task { @MainActor in
-                    self?.stepRecording(.updateInstall(progress))
-                }
-            }
-            stepRecording(.updateInstall(InstallProgress(title: "Проверяю модель")))
-            try await ServiceRunner.add(
-                directory: installation.model,
-                model: Pinned.modelID,
-                quantization: Pinned.quantization,
-                service: .installed(installation))
-            stepRecording(.finishInstall)
-            await refresh()
-        } catch {
-            stepRecording(.failInstall(message: error.localizedDescription))
-            await refresh()
-        }
-    }
+    func install() async { await library.install() }
 
     /// Офлайн-флаг читается при следующем `serve`. Во время записи процесс не трогаем: гасим его после остановки.
     func restartServiceIfIdle() {
@@ -448,11 +304,7 @@ final class CaptureModel: ObservableObject {
     }
 
     func importModel(at url: URL) async throws {
-        isImporting = true
-        defer { isImporting = false }
-        try await ServiceRunner.importModel(directory: url, service: serviceLocation())
-        await refresh()
-        restartServiceIfIdle()
+        try await library.importModel(at: url)
     }
 
     /// Папка `service` из настроек или `AUDIOSUB_ROOT` — для разработки; без неё работает установка.

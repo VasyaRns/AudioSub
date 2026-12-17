@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 struct ServicePorts: Equatable {
     var ws: Int
@@ -7,24 +8,26 @@ struct ServicePorts: Equatable {
 }
 
 
+/// `Process` и `CheckedContinuation` не `Sendable`. Они живут внутри замка, сам сервер компилятор проверяет.
+private struct ServerState {
+    var process: Process?
+    var input: Pipe?
+    var stdoutBuffer = Data()
+    var stderrBuffer = Data()
+    var lastErrorLine = ""
+    var ready: CheckedContinuation<ServicePorts, Error>?
+    var onExit: (@Sendable (String) -> Void)?
+}
+
 /// Долгоживущий `service.main serve`. Порт выбирает ОС (`--port 0`), сервис печатает его строкой JSON, когда модель загружена.
-/// `Process` и продолжение старта живут под `NSLock`. Обработчики пайпа и завершения приходят с очереди Foundation, не из `Task`.
-final class SubtitleServer: @unchecked Sendable {
+/// Обработчики пайпа и завершения приходят с очереди Foundation, не из `Task`.
+final class SubtitleServer: Sendable {
     /// Без токена к порту на 127.0.0.1 мог бы подключиться любой локальный процесс, в том числе другого пользователя.
     let token = UUID().uuidString
-    private let lock = NSLock()
-    private var process: Process?
-    private var input: Pipe?
-    private var stdoutBuffer = Data()
-    private var stderrBuffer = Data()
-    private var lastErrorLine = ""
-    private var ready: CheckedContinuation<ServicePorts, Error>?
-    private var onExit: (@Sendable (String) -> Void)?
+    private let box = OSAllocatedUnfairLock(uncheckedState: ServerState())
 
     var isRunning: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return process?.isRunning ?? false
+        box.withLockUnchecked { $0.process?.isRunning ?? false }
     }
 
     /// `onExit` вызывается, если процесс умер после запуска сам, а не через `stop()`.
@@ -81,12 +84,12 @@ final class SubtitleServer: @unchecked Sendable {
         }
 
         return try await withCheckedThrowingContinuation { continuation in
-            lock.lock()
-            self.process = process
-            self.input = input
-            self.onExit = onExit
-            ready = continuation
-            lock.unlock()
+            box.withLockUnchecked { state in
+                state.process = process
+                state.input = input
+                state.onExit = onExit
+                state.ready = continuation
+            }
             do {
                 try process.run()
             } catch {
@@ -100,13 +103,14 @@ final class SubtitleServer: @unchecked Sendable {
     }
 
     func stop() {
-        lock.lock()
-        let process = process
-        let input = input
-        onExit = nil
-        self.process = nil
-        self.input = nil
-        lock.unlock()
+        let (process, input) = box.withLockUnchecked { state -> (Process?, Pipe?) in
+            let process = state.process
+            let input = state.input
+            state.onExit = nil
+            state.process = nil
+            state.input = nil
+            return (process, input)
+        }
         if let process, process.isRunning {
             process.terminate()
             // После перезапуска старый процесс не должен висеть рядом с новым, даже если SIGTERM не помог.
@@ -120,37 +124,33 @@ final class SubtitleServer: @unchecked Sendable {
     }
 
     private func fail(_ error: Error) {
-        lock.lock()
-        let continuation = ready
-        ready = nil
-        lock.unlock()
+        let continuation = box.withLockUnchecked { state -> CheckedContinuation<ServicePorts, Error>? in
+            let continuation = state.ready
+            state.ready = nil
+            return continuation
+        }
         guard let continuation else { return }
         stop()
         continuation.resume(throwing: error)
     }
 
     private func consumeOutput(_ data: Data) {
-        lock.lock()
-        guard ready != nil else {
-            lock.unlock()
-            return
+        let lines: [Data.SubSequence]? = box.withLockUnchecked { state in
+            guard state.ready != nil else { return nil }
+            state.stdoutBuffer.append(data)
+            guard let newline = state.stdoutBuffer.lastIndex(of: UInt8(ascii: "\n")) else { return [] }
+            let lines = state.stdoutBuffer[..<newline].split(separator: UInt8(ascii: "\n"))
+            state.stdoutBuffer.removeAll()
+            return lines
         }
-        stdoutBuffer.append(data)
-        guard let newline = stdoutBuffer.lastIndex(of: UInt8(ascii: "\n")) else {
-            lock.unlock()
-            return
-        }
-        let lines = stdoutBuffer[..<newline].split(separator: UInt8(ascii: "\n"))
-        stdoutBuffer.removeAll()
-        lock.unlock()
-
-        guard let line = lines.last else { return }
+        guard let lines, let line = lines.last else { return }
         let decoded = try? JSONDecoder().decode(ReadyLine.self, from: Data(line))
         if let decoded, decoded.ok, let port = decoded.port, let http = decoded.httpPort {
-            lock.lock()
-            let continuation = ready
-            ready = nil
-            lock.unlock()
+            let continuation = box.withLockUnchecked { state -> CheckedContinuation<ServicePorts, Error>? in
+                let continuation = state.ready
+                state.ready = nil
+                return continuation
+            }
             continuation?.resume(returning: ServicePorts(ws: port, http: http))
         } else {
             fail(ServiceFailure.explained(code: decoded?.error?.code, message: decoded?.error?.message ?? "Непонятный ответ сервиса"))
@@ -159,17 +159,17 @@ final class SubtitleServer: @unchecked Sendable {
 
     /// Кусок из пайпа может оборваться посреди строки и даже посреди символа UTF-8, поэтому разбираются только целые строки.
     private func consumeErrors(_ data: Data) {
-        lock.lock()
-        defer { lock.unlock() }
-        stderrBuffer.append(data)
-        if let newline = stderrBuffer.lastIndex(of: UInt8(ascii: "\n")) {
-            if let line = Self.lastLine(stderrBuffer[..<newline]) {
-                lastErrorLine = line
+        box.withLockUnchecked { state in
+            state.stderrBuffer.append(data)
+            if let newline = state.stderrBuffer.lastIndex(of: UInt8(ascii: "\n")) {
+                if let line = Self.lastLine(state.stderrBuffer[..<newline]) {
+                    state.lastErrorLine = line
+                }
+                state.stderrBuffer = Data(state.stderrBuffer[state.stderrBuffer.index(after: newline)...])
             }
-            stderrBuffer = Data(stderrBuffer[stderrBuffer.index(after: newline)...])
-        }
-        if stderrBuffer.count > 4096 {
-            stderrBuffer = Data(stderrBuffer.suffix(4096))
+            if state.stderrBuffer.count > 4096 {
+                state.stderrBuffer = Data(state.stderrBuffer.suffix(4096))
+            }
         }
     }
 
@@ -182,17 +182,18 @@ final class SubtitleServer: @unchecked Sendable {
     }
 
     private func finished(status: Int32, signaled: Bool) {
-        lock.lock()
-        if let tail = Self.lastLine(stderrBuffer) {
-            lastErrorLine = tail
+        let (detail, exit) = box.withLockUnchecked { state -> (String, (@Sendable (String) -> Void)?) in
+            if let tail = Self.lastLine(state.stderrBuffer) {
+                state.lastErrorLine = tail
+            }
+            state.stderrBuffer = Data()
+            let detail = state.lastErrorLine
+            let exit = state.onExit
+            state.onExit = nil
+            state.process = nil
+            state.input = nil
+            return (detail, exit)
         }
-        stderrBuffer = Data()
-        let detail = lastErrorLine
-        let exit = onExit
-        onExit = nil
-        process = nil
-        input = nil
-        lock.unlock()
         let message: String
         if signaled {
             message = "Сервис распознавания упал (сигнал \(status))" + (detail.isEmpty ? "" : ": \(detail)")

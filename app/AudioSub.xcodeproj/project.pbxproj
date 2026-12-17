@@ -39,6 +39,10 @@
 		A1000000000000000000007A /* AppCompositionRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000079 /* AppCompositionRoot.swift */; };
 		A1000000000000000000008D /* Tokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000008C /* Tokens.swift */; };
 		A1000000000000000000008F /* Styles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000008E /* Styles.swift */; };
+		A10000000000000000000095 /* HistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000094 /* HistoryStore.swift */; };
+		A10000000000000000000097 /* TranscriptEdits.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000096 /* TranscriptEdits.swift */; };
+		A10000000000000000000099 /* ModelLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000098 /* ModelLibrary.swift */; };
+		A1000000000000000000009B /* LiveOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000009A /* LiveOverlay.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -77,6 +81,10 @@
 		A10000000000000000000079 /* AppCompositionRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCompositionRoot.swift; sourceTree = "<group>"; };
 		A1000000000000000000008C /* Tokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tokens.swift; sourceTree = "<group>"; };
 		A1000000000000000000008E /* Styles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Styles.swift; sourceTree = "<group>"; };
+		A10000000000000000000094 /* HistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryStore.swift; sourceTree = "<group>"; };
+		A10000000000000000000096 /* TranscriptEdits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptEdits.swift; sourceTree = "<group>"; };
+		A10000000000000000000098 /* ModelLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelLibrary.swift; sourceTree = "<group>"; };
+		A1000000000000000000009A /* LiveOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveOverlay.swift; sourceTree = "<group>"; };
 		A10000000000000000000062 /* AudioSubTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AudioSubTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -121,16 +129,10 @@
 				A10000000000000000000087 /* Features */,
 				A10000000000000000000080 /* Infrastructure */,
 				A10000000000000000000001 /* AudioSubApp.swift */,
-				A10000000000000000000073 /* RecordingPhase.swift */,
-				A10000000000000000000075 /* RecordingCoordinator.swift */,
 				A1000000000000000000000A /* SubtitlePanel.swift */,
 				A1000000000000000000000B /* TranscriptFile.swift */,
 				A1000000000000000000000D /* HistoryFormat.swift */,
-				A1000000000000000000000E /* HistoryView.swift */,
-				A10000000000000000000046 /* DashboardView.swift */,
 				A1000000000000000000004A /* MatchSpans.swift */,
-				A1000000000000000000004C /* ModelsView.swift */,
-				A10000000000000000000053 /* SettingsView.swift */,
 				A10000000000000000000006 /* Info.plist */,
 			);
 			path = AudioSub;
@@ -156,15 +158,57 @@
 		A10000000000000000000087 /* Features */ = {
 			isa = PBXGroup;
 			children = (
+				A10000000000000000000091 /* Dashboard */,
+				A10000000000000000000092 /* History */,
+				A10000000000000000000093 /* Models */,
+				A10000000000000000000090 /* Recording */,
 				A10000000000000000000088 /* Settings */,
 			);
 			path = Features;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000090 /* Recording */ = {
+			isa = PBXGroup;
+			children = (
+				A1000000000000000000009A /* LiveOverlay.swift */,
+				A10000000000000000000075 /* RecordingCoordinator.swift */,
+				A10000000000000000000073 /* RecordingPhase.swift */,
+			);
+			path = Recording;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000091 /* Dashboard */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000046 /* DashboardView.swift */,
+			);
+			path = Dashboard;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000092 /* History */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000094 /* HistoryStore.swift */,
+				A1000000000000000000000E /* HistoryView.swift */,
+				A10000000000000000000096 /* TranscriptEdits.swift */,
+			);
+			path = History;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000093 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000098 /* ModelLibrary.swift */,
+				A1000000000000000000004C /* ModelsView.swift */,
+			);
+			path = Models;
 			sourceTree = "<group>";
 		};
 		A10000000000000000000088 /* Settings */ = {
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000051 /* AppSettings.swift */,
+				A10000000000000000000053 /* SettingsView.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -416,6 +460,10 @@
 				A1000000000000000000001D /* Installer.swift in Sources */,
 				A1000000000000000000001E /* HistoryFormat.swift in Sources */,
 				A1000000000000000000001F /* HistoryView.swift in Sources */,
+				A10000000000000000000095 /* HistoryStore.swift in Sources */,
+				A10000000000000000000097 /* TranscriptEdits.swift in Sources */,
+				A10000000000000000000099 /* ModelLibrary.swift in Sources */,
+				A1000000000000000000009B /* LiveOverlay.swift in Sources */,
 				A10000000000000000000048 /* DashboardView.swift in Sources */,
 				A10000000000000000000049 /* ServiceAPI.swift in Sources */,
 				A1000000000000000000004B /* MatchSpans.swift in Sources */,

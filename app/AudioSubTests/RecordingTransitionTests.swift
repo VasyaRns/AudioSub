@@ -181,6 +181,13 @@ final class RecordingTransitionTests: XCTestCase {
         XCTAssertEqual(done.snapshot.phase, .stopping)
     }
 
+    func testQuitWhileStoppingWaitsForTail() {
+        let step = recordingTransition(RecordingSnapshot(phase: .stopping), .requestQuit)
+        XCTAssertEqual(step.snapshot.phase, .stopping)
+        XCTAssertEqual(step.effect, .joinStop)
+        XCTAssertTrue(step.stopsServiceProcess)
+    }
+
     func testQuitWhileStartingSkipsTailButStopsProcess() {
         let step = recordingTransition(RecordingSnapshot(phase: .startingLive), .requestQuit)
         XCTAssertEqual(step.effect, .stopLive(graceful: false, then: .unchanged))

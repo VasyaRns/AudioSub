@@ -18,8 +18,8 @@ xcuserdata/
 ModuleCache.noindex/
 CompilationCache.noindex/
 
-# Локальные материалы, не исходники
-docs/
+# Личные заметки. Остальные документы в docs/ лежат в репозитории.
+docs/local/
 
 # Секреты и ключи
 .env

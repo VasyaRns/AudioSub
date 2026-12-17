@@ -19,6 +19,8 @@ final class RecordingCoordinator {
     /// Сверка `build` живёт, пока открыто приложение: в простое дашборд всё ещё должен заметить новую сборку.
     /// Поэтому её гасит только выход, не «Стоп» записи.
     private var buildWatch: Task<Void, Never>?
+    /// Уже запущенный хвост `stopLive`. Ставится до первого `await`, «Выход» в `.stopping` ждёт её и не стартует вторую.
+    private var tailFlush: Task<Void, Never>?
 
     init(capture: ScreenCaptureAudioSource, process: ServiceProcessManager, settings: AppSettings, model: CaptureModel) {
         self.capture = capture
@@ -185,6 +187,8 @@ final class RecordingCoordinator {
         switch effect {
         case .none:
             break
+        case .joinStop:
+            await tailFlush?.value
         case .stopLive(let graceful, let then):
             await stopLive(graceful: graceful)
             model.stepRecording(.finishStop(then))
@@ -263,14 +267,22 @@ final class RecordingCoordinator {
     }
 
     /// `graceful`: звук уже остановлен, но сервис ещё отдаёт последние фразы, и они попадают в файл до закрытия.
+    /// Задача хвоста пишется до `await`: пока она идёт, фаза уже `.stopping`, и «Выход» ждёт её, а не гасит процесс.
     private func stopLive(graceful: Bool) async {
         captureGeneration += 1
         model.stepRecording(.beginStopping)
         model.connection += 1
         model.relay.attach(nil)
-        await capture.stopStreaming()
-        if graceful {
-            await model.socket?.finish()
+        let flush = Task { @MainActor in
+            await self.capture.stopStreaming()
+            if graceful {
+                await self.model.socket?.finish()
+            }
+        }
+        tailFlush = flush
+        await flush.value
+        if tailFlush == flush {
+            tailFlush = nil
         }
         model.socket?.close()
         model.socket = nil

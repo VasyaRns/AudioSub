@@ -65,6 +65,8 @@ enum RecordingEffect: Equatable {
     case restartService(reason: String)
     /// Запись уже не идёт, отложенный перезапуск может остановить процесс.
     case recycleService
+    /// `stopLive` уже ждёт хвост. Второй раз его не запускать: координатор дождётся того же flush.
+    case joinStop
 }
 
 enum RecordingEvent: Equatable {
@@ -218,7 +220,9 @@ func recordingTransition(_ state: RecordingSnapshot, _ event: RecordingEvent) ->
             effect = .stopLive(graceful: true, then: .unchanged)
         case .startingLive, .restarting:
             effect = .stopLive(graceful: false, then: .unchanged)
-        case .idle, .failed, .installing, .stopping:
+        case .stopping:
+            effect = .joinStop
+        case .idle, .failed, .installing:
             effect = .none
         }
         return RecordingStep(snapshot: state, effect: effect, stopsServiceProcess: true)

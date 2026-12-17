@@ -1,6 +1,44 @@
+# macOS
 .DS_Store
+.AppleDouble
+.LSOverride
+
+# Xcode
 build/
-docs/
+build-release/
 DerivedData/
 xcuserdata/
 *.xcuserstate
+*.xcscmblueprint
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM
+*.dSYM.zip
+ModuleCache.noindex/
+CompilationCache.noindex/
+
+# Локальные материалы, не исходники
+docs/
+
+# Секреты и ключи
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.p8
+*.cer
+*.mobileprovision
+id_rsa
+id_rsa.pub
+id_ed25519
+id_ed25519.pub
+credentials.json
+secrets.json
+AuthKey_*.p8
+
+# Редакторы
+.idea/
+.vscode/

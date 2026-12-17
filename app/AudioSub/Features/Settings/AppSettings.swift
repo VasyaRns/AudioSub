@@ -179,8 +179,6 @@ struct SettingsDocument: Codable, Equatable {
 
 @MainActor
 final class AppSettings: ObservableObject {
-    static let shared = AppSettings()
-
     @Published var value: SettingsDocument
     @Published var hotKeyError = ""
     @Published var loginNote = ""
@@ -198,7 +196,7 @@ final class AppSettings: ObservableObject {
     private var loginApplied: Bool?
     private var hotKeySuspended = false
 
-    private init() {
+    init() {
         value = SettingsDocument()
     }
 
@@ -212,7 +210,7 @@ final class AppSettings: ObservableObject {
         guard !pulled else { return }
         pulled = true
         let generation = saveGeneration
-        let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
+        let api = endpoint.client()
         guard let remote = try? await api.settings() else {
             pulled = false
             return
@@ -288,7 +286,7 @@ final class AppSettings: ObservableObject {
         let generation = saveGeneration
         let snapshot = value
         if let endpoint = endpoint() {
-            let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
+            let api = endpoint.client()
             do {
                 let saved = try await api.saveSettings(snapshot)
                 guard generation == saveGeneration else { return }
@@ -386,7 +384,7 @@ final class GlobalHotKey {
         }
         guard installed else { return "Не удалось слушать горячие клавиши" }
         guard let combo, combo.modifiers != 0 else { return "" }
-        var hotKeyID = EventHotKeyID(signature: OSType(0x41555342), id: 1)
+        let hotKeyID = EventHotKeyID(signature: OSType(0x41555342), id: 1)
         var created: EventHotKeyRef?
         var status = RegisterEventHotKey(
             UInt32(combo.keyCode),

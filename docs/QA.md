@@ -156,3 +156,11 @@
 1. README, «Пауза … мс закрывает фразу» — `PAUSE_MS` в `service/src/service/server.py` и `"pause_ms"` в `defaults()` в `service/src/service/settings.py`. Ожидается 250. Дефолт `pause_ms=400` у `Segmenter` в `service/src/service/vad.py` живой путь не берёт: `handler` всегда передаёт `pause_ms`.
 2. README, «список ровно … pt» — `.frame(width:` у `HistoryList` в `app/AudioSub/DashboardView.swift`. Ожидается 276.
 3. README, фраза про пустой текст — `if not text` в `_send_transcripts` в `service/src/service/server.py`. Ожидается: при пустом финале и уже показанном черновике уходит пустая гипотеза (`text` пустой, `partial`); до `append_phrase` этот путь не доходит.
+
+## quit-during-tail
+
+Пока сервис дописывает последнюю фразу, «Выход» не гасит процесс. Вторая остановка не стартует.
+
+1. Начать запись и говорить непрерывно, без паузы в конце.
+2. Нажать «Остановить запись» и сразу «Выйти», не дожидаясь, пока плашка опустеет.
+3. Запустить приложение снова и открыть эту сессию. Ожидается: последняя фраза на месте, в файле `~/Documents/Subtitles` и в истории. Пустого обрыва на полуслове из-за убитого процесса нет.

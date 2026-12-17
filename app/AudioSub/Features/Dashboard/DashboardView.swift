@@ -2,32 +2,6 @@ import CoreGraphics
 import Darwin
 import SwiftUI
 
-enum Palette {
-    static let window = Color(red: 0x1C / 255, green: 0x1C / 255, blue: 0x1F / 255)
-    static let sidebar = Color(red: 0x24 / 255, green: 0x24 / 255, blue: 0x28 / 255)
-    static let card = Color(red: 0x2A / 255, green: 0x2A / 255, blue: 0x2F / 255)
-    static let field = Color(red: 0x35 / 255, green: 0x35 / 255, blue: 0x3B / 255)
-    static let selected = Color(red: 0x3A / 255, green: 0x3A / 255, blue: 0x41 / 255)
-    static let text = Color(red: 0xF2 / 255, green: 0xF2 / 255, blue: 0xF5 / 255)
-    static let secondary = Color(red: 0xA1 / 255, green: 0xA1 / 255, blue: 0xAA / 255)
-    static let tertiary = Color(red: 0x91 / 255, green: 0x91 / 255, blue: 0x91 / 255)
-    static let accent = Color(red: 0x0A / 255, green: 0x84 / 255, blue: 1)
-    static let bar = Color(red: 0x2B / 255, green: 0x5C / 255, blue: 0x9E / 255)
-    static let ok = Color(red: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255)
-    static let stop = Color(red: 1, green: 0x45 / 255, blue: 0x3A / 255)
-    static let border = Color(red: 0x3C / 255, green: 0x3C / 255, blue: 0x43 / 255)
-}
-
-/// Как `.plain`, но с откликом нажатия. Выключенная кнопка тускнеет до 0.5, как у `.plain`.
-struct PressableButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.5)
-    }
-}
-
 enum AppSection: String, CaseIterable, Identifiable {
     case dashboard, history, models, settings
 
@@ -56,6 +30,7 @@ struct MainWindow: View {
     static let windowID = "library"
 
     @ObservedObject var model: CaptureModel
+    @ObservedObject var settings: AppSettings
     @StateObject private var history = HistoryStore()
     @State private var section = AppSection.dashboard
     @State private var health: ServiceHealth?
@@ -78,8 +53,8 @@ struct MainWindow: View {
         .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 960, minHeight: 560)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .containerBackground(Palette.window, for: .window)
-        .tint(Palette.accent)
+        .containerBackground(ColorToken.window, for: .window)
+        .tint(ColorToken.accent)
         .preferredColorScheme(.dark)
         .task { await poll() }
         .task(id: model.endpoint) { await watchHistory() }
@@ -115,10 +90,10 @@ struct MainWindow: View {
             HStack(spacing: 8) {
                 Image(systemName: "waveform")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Palette.accent)
+                    .foregroundStyle(ColorToken.accent)
                 Text("Субтитры")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(ColorToken.text)
             }
             .padding(.horizontal, 10)
             .padding(.top, 8)
@@ -132,17 +107,17 @@ struct MainWindow: View {
                     HStack(spacing: 9) {
                         Image(systemName: item.symbol)
                             .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(selected ? Palette.accent : Palette.secondary)
+                            .foregroundStyle(selected ? ColorToken.accent : ColorToken.secondary)
                             .frame(width: 16, height: 16)
                         Text(item.title)
                             .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? Palette.text : Palette.text.opacity(0.82))
+                            .foregroundStyle(selected ? ColorToken.text : ColorToken.text.opacity(0.82))
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity, minHeight: 28)
                     .contentShape(Rectangle())
-                    .background(selected ? Palette.selected : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                    .background(selected ? ColorToken.selected : Color.clear, in: RoundedRectangle(cornerRadius: 7))
                 }
                 .buttonStyle(PressableButtonStyle())
             }
@@ -153,7 +128,7 @@ struct MainWindow: View {
         .padding(.horizontal, 15)
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Palette.sidebar)
+        .background(ColorToken.sidebar)
         .onMoveCommand { direction in
             moveSection(direction)
         }
@@ -176,22 +151,22 @@ struct MainWindow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(serviceUp ? Palette.ok : Palette.stop)
+                    .fill(serviceUp ? ColorToken.ok : ColorToken.stop)
                     .frame(width: 8, height: 8)
                 Text(serviceUp ? "Сервис работает" : (model.endpoint == nil && model.serviceProblem == nil ? "Сервис запускается" : "Сервис недоступен"))
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(ColorToken.text)
                     .lineLimit(1)
             }
             Text(serviceDetail)
                 .font(.system(size: 11))
-                .foregroundStyle(Palette.tertiary)
+                .foregroundStyle(ColorToken.tertiary)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 10))
+        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private var detail: some View {
@@ -199,6 +174,8 @@ struct MainWindow: View {
             switch section {
             case .dashboard:
                 DashboardPage(model: model, health: health, stats: stats)
+                    .frame(maxWidth: 1120)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             case .history:
                 HStack(spacing: 0) {
                     HistoryList(store: history)
@@ -209,11 +186,11 @@ struct MainWindow: View {
             case .models:
                 ModelsPage(model: model)
             case .settings:
-                SettingsPage(model: model)
+                SettingsPage(model: model, settings: settings)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Palette.window)
+        .background(ColorToken.window)
     }
 
     private var serviceUp: Bool {
@@ -248,7 +225,7 @@ struct MainWindow: View {
             appCPU = AppCPU.sample()
             await model.prepareService()
             if let endpoint = model.endpoint {
-                let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
+                let api = endpoint.client()
                 health = try? await api.health()
                 stats = try? await api.stats(days: 7)
             } else {
@@ -270,10 +247,10 @@ private struct DashboardPage: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Дашборд")
                     .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(ColorToken.text)
                 Text(todayCaption)
                     .font(.system(size: 13))
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(ColorToken.secondary)
             }
 
             hero
@@ -298,22 +275,23 @@ private struct DashboardPage: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(recording ? Palette.stop : Palette.tertiary)
+                        .fill(recording ? ColorToken.stop : ColorToken.tertiary)
                         .frame(width: 7, height: 7)
                     Text(statusTitle)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Palette.secondary)
+                        .foregroundStyle(ColorToken.secondary)
                 }
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Text(clock(context.date))
                         .font(.system(size: 40, weight: .bold))
                         .monospacedDigit()
-                        .foregroundStyle(Palette.text)
+                        .foregroundStyle(ColorToken.text)
                 }
                 Text(heroCaption)
                     .font(.system(size: 12))
-                    .foregroundStyle(Palette.tertiary)
-                    .lineLimit(failure == nil ? 1 : 3)
+                    .foregroundStyle(ColorToken.tertiary)
+                    .lineLimit(failure == nil ? 2 : 3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 16)
             HStack(spacing: 20) {
@@ -330,11 +308,11 @@ private struct DashboardPage: View {
                             }
                         }
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Palette.text)
+                        .foregroundStyle(ColorToken.text)
                         .padding(.horizontal, 14)
                         .frame(minHeight: 32)
                         .contentShape(Rectangle())
-                        .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+                        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
                     }
                     .buttonStyle(PressableButtonStyle())
                     .disabled(model.isInstalling)
@@ -342,9 +320,9 @@ private struct DashboardPage: View {
                 Button {
                     Task {
                         if model.canStop {
-                            await model.stop()
+                            await model.recording.stop()
                         } else {
-                            await model.start()
+                            await model.recording.start()
                         }
                     }
                 } label: {
@@ -354,7 +332,7 @@ private struct DashboardPage: View {
                         .padding(.horizontal, 14)
                         .frame(minHeight: 32)
                         .contentShape(Rectangle())
-                        .background(recording ? Palette.stop : Palette.accent, in: RoundedRectangle(cornerRadius: 8))
+                        .background(recording ? ColorToken.stop : ColorToken.accent, in: RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(PressableButtonStyle())
                 .disabled(model.phase == .stopping || (model.isBusy && !model.canStop))
@@ -363,14 +341,14 @@ private struct DashboardPage: View {
         .padding(.horizontal, 19)
         .padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
+        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var meter: some View {
         HStack(alignment: .center, spacing: 2.5) {
             ForEach(Array(model.meter.enumerated()), id: \.offset) { _, value in
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(model.isLive ? Palette.accent : Palette.selected)
+                    .fill(model.isLive ? ColorToken.accent : ColorToken.selected)
                     .frame(width: 3, height: model.isLive ? max(4, value * 24) : 2)
             }
         }
@@ -391,11 +369,11 @@ private struct DashboardPage: View {
             HStack {
                 Text("Активность за 7 дней")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(ColorToken.text)
                 Spacer()
                 Text("минут в день")
                     .font(.system(size: 11))
-                    .foregroundStyle(Palette.tertiary)
+                    .foregroundStyle(ColorToken.tertiary)
             }
             GeometryReader { geo in
                 let days = chartDays
@@ -406,11 +384,11 @@ private struct DashboardPage: View {
                         if index > 0 { Spacer(minLength: 4) }
                         VStack(spacing: 7) {
                             RoundedRectangle(cornerRadius: 6)
-                                .fill(day.isToday ? Palette.accent : Palette.bar)
+                                .fill(day.isToday ? ColorToken.accent : ColorToken.bar)
                                 .frame(width: 37, height: max(3, barSpace * Double(day.seconds) / Double(maxSeconds)))
                             Text(weekday(day.id))
                                 .font(.system(size: 11, weight: day.isToday ? .bold : .regular))
-                                .foregroundStyle(day.isToday ? Palette.text : Palette.tertiary)
+                                .foregroundStyle(day.isToday ? ColorToken.text : ColorToken.tertiary)
                         }
                     }
                 }
@@ -421,7 +399,7 @@ private struct DashboardPage: View {
         .padding(.top, 18)
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
+        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
     }
 
     // Всегда семь дней до сегодня: без данных макет показывает подписи и нулевые столбики.
@@ -445,7 +423,7 @@ private struct DashboardPage: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Проверки")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
                 .padding(.bottom, 2)
             CheckRow(ok: screenAllowed, title: "Разрешение на запись звука", value: screenAllowed ? "ОК" : "Нет")
             CheckRow(ok: health?.audio == true, title: "Звук приходит", value: soundValue)
@@ -455,7 +433,7 @@ private struct DashboardPage: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
+        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
     }
 
     /// Десятичные байты, как в `formatBytes`: порог совпадает с подписью «500 МБ».
@@ -561,20 +539,20 @@ private struct StatTile: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Palette.tertiary)
+                .foregroundStyle(ColorToken.tertiary)
             Text(value)
                 .font(.system(size: 24, weight: .bold))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             Text(caption)
                 .font(.system(size: 11))
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(ColorToken.secondary)
                 .lineLimit(1)
         }
         .padding(15)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
+        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -587,17 +565,19 @@ private struct CheckRow: View {
         HStack(spacing: 8) {
             Image(systemName: ok ? "checkmark" : "xmark")
                 .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(ok ? Palette.ok : Palette.stop)
+                .foregroundStyle(ok ? ColorToken.ok : ColorToken.stop)
                 .frame(width: 14, height: 16)
             Text(title)
                 .font(.system(size: 12.5))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
                 .lineLimit(1)
+                .layoutPriority(1)
             Spacer(minLength: 8)
             Text(value)
                 .font(.system(size: 11.5))
-                .foregroundStyle(ok ? Palette.secondary : Palette.stop)
+                .foregroundStyle(ok ? ColorToken.secondary : ColorToken.stop)
                 .lineLimit(1)
+                .truncationMode(.middle)
         }
     }
 }
@@ -629,6 +609,7 @@ private func sessionsCaption(_ count: Int) -> String {
 }
 
 /// Доля одного ядра у этого процесса: user+system между опросами, как Activity Monitor и /debug/threads.
+@MainActor
 private enum AppCPU {
     private static var mark: (time: TimeInterval, seconds: Double)?
 

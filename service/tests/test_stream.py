@@ -42,6 +42,10 @@ def test_default_phrase_cap_is_twelve_seconds():
     assert Segmenter(loudness_vad)._max_phrase == 12 * SAMPLE_RATE
 
 
+def test_queued_phrases_stay_at_eight():
+    assert server.MAX_QUEUED_PHRASES == 8
+
+
 def test_pause_closes_phrase_only_after_400ms():
     segmenter = Segmenter(loudness_vad)
     assert feed_all(segmenter, pcm(1.0, False) + pcm(1.0, True) + pcm(0.3, False)) == []
@@ -398,6 +402,47 @@ def test_end_message_flushes_tail_and_closes():
     messages, code = asyncio.run(scenario())
     assert [m["text"] for m in messages] == ["хвост"]
     assert code == 1000
+
+
+def test_delayed_final_reaches_socket_and_journal_if_client_waits(tmp_path):
+    # Распознавание хвоста спит дольше мгновенного убийства процесса.
+    # Клиент, который дождался закрытия после end, получает фразу и в сокете, и в файле сессии.
+    def slow_recognize(samples: np.ndarray) -> str:
+        time.sleep(0.5)
+        return "последняя фраза"
+
+    store = _store(tmp_path)
+    journal = _journal(tmp_path, store)
+
+    async def scenario() -> list[dict]:
+        ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(
+            server.run(
+                0,
+                slow_recognize,
+                lambda: loudness_vad,
+                on_ready=ready.set_result,
+                journal=journal,
+                settings=store,
+            )
+        )
+        port = await ready
+        messages = []
+        async with connect(f"ws://127.0.0.1:{port}") as client:
+            for frame in frames(pcm(0.5, True)):
+                await client.send(frame)
+            await client.send(server.END_MESSAGE)
+            async with asyncio.timeout(5):
+                async for message in client:
+                    messages.append(json.loads(message))
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return messages
+
+    messages = asyncio.run(scenario())
+    assert [item["text"] for item in messages] == ["последняя фраза"]
+    assert _stored_texts(journal) == ["последняя фраза"]
 
 
 def test_long_phrase_splits_on_words_and_stop_keeps_the_tail():

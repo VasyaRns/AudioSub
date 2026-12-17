@@ -52,7 +52,7 @@ open build/Build/Products/Release/AudioSub.app
 cd service && uv run pytest
 ```
 
-Файлы в `app/AudioSubTests/` в таргет Xcode не входят: `xcodebuild test` их не запускает.
+Проверки `MatchSpans` и вёрстки оверлея входят в таргет `AudioSubTests`. Их запускает `xcodebuild test` той же схемы `AudioSub` (конфигурация Debug, тот же Team ID, что у сборки).
 
 **Профиль и анализ.** Отдельных команд обычно не нужно: в схеме Profile собирает Release, Analyze — Debug. Архив для Organizer тоже Release (`xcodebuild -scheme AudioSub -configuration Release archive`). Папка `build/` после `-derivedDataPath build` общая для обеих конфигураций. Приложения лежат в разных подкаталогах и друг друга не затирают.
 

@@ -2,6 +2,7 @@ import Foundation
 
 enum SubtitlesFolder {
     /// Папка из настроек. Пишет главный поток в `AppSettings.applyLocal`, читают запись и история.
+    @MainActor
     static var url: URL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Documents/Subtitles", isDirectory: true)
 }

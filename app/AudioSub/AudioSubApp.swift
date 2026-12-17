@@ -1,27 +1,10 @@
 import AppKit
+import Combine
 import SwiftUI
 
 enum SettingsKey {
     static let serviceDirectory = "serviceDirectory"
     static let offline = "offlineOnly"
-}
-
-enum Phase: Equatable {
-    case idle
-    case failed(message: String, canOpenSettings: Bool)
-    case installing(InstallProgress)
-    case startingLive
-    case live
-    /// Сервис упал или завис; захват звука и файл живы, сервис поднимается заново.
-    case restarting(attempt: Int, reason: String)
-    /// Сервис дораспознаёт хвост; фразы ещё пишутся в файл.
-    case stopping
-}
-
-enum ModelStatus: Equatable {
-    case unknown
-    case ready
-    case failed(String)
 }
 
 @MainActor
@@ -31,32 +14,26 @@ final class CaptureModel: ObservableObject {
             if restartAfterStop { restartServiceIfIdle() }
         }
     }
-    @Published private(set) var modelStatus: ModelStatus = .unknown
-    @Published private(set) var models: [ModelInfo] = []
-    @Published var selectedID = ""
-    @Published private(set) var isImporting = false
+    /// Каталог и установка. Экраны читают их через свойства ниже, чтобы наблюдать одну модель.
+    let library = ModelLibrary()
     /// Сколько секунд звука выброшено за сессию, потому что сервис не успевал.
-    @Published private(set) var droppedSeconds: TimeInterval = 0
-    /// Нет Python сервиса или VAD в установке приложения.
-    @Published private(set) var needsInstall = false
-    /// «python|id» модели, которая уже загрузилась хотя бы раз.
-    private var loadedModel: String?
+    @Published var droppedSeconds: TimeInterval = 0
 
-    private let screenSource = ScreenCaptureAudioSource()
-    private lazy var subtitlePanel = SubtitlePanel()
-    private var server: SubtitleServer?
-    private var socket: SubtitleSocket?
-    private let relay = AudioRelay()
+    let process: ServiceProcessManager
+    let settings: AppSettings
+    /// Координатор ставит корень сразу после `init`, до любых колбэков.
+    private(set) var recording: RecordingCoordinator!
+    let overlay = LiveOverlay()
+    var socket: SubtitleSocket?
+    let relay = AudioRelay()
     /// Номер текущего подключения к сервису. Колбэки старого сервиса после перезапуска или остановки сравнивают его и молчат.
-    private var connection = 0
+    var connection = 0
     /// Время перезапусков за последнюю минуту.
-    private var restarts: [Date] = []
-    /// Сколько раз подряд сборка в /health не совпала с файлом. Дальше не крутим перезапуск.
-    private var buildRestarts = 0
+    var restarts: [Date] = []
     /// Последняя распознанная фраза этой сессии. Панель показывает её в карточке «Сейчас».
-    @Published private(set) var liveLine = ""
+    @Published var liveLine = ""
     /// Ещё не закрытая гипотеза. История рисует её серым, в файл она не попадает.
-    @Published private(set) var livePartial = ""
+    @Published var livePartial = ""
     /// Финал уже в базе: история перечитывает сессию, не дожидаясь опроса раз в 2 с.
     @Published private(set) var savedPhraseTick = 0
     /// Последняя завершённая сессия для карточки панели в покое.
@@ -64,25 +41,34 @@ final class CaptureModel: ObservableObject {
     /// Панель просит открыть окно на этом разделе. Окно применяет значение и сбрасывает его.
     @Published var requestedSection: String?
     /// HTTP живого сервиса. Процесс не гасится между сессиями: дашборд ходит сюда и в простое.
-    @Published private(set) var endpoint: ServiceEndpoint?
+    @Published var endpoint: ServiceEndpoint?
     @Published private(set) var serviceProblem: String?
-    @Published private(set) var recordingStarted: Date?
-    @Published private(set) var meter = Array(repeating: CGFloat(0.15), count: 20)
-    private var levels = Array(repeating: CGFloat(0.15), count: 20)
+
+    func replaceServiceProblem(_ message: String?) {
+        serviceProblem = message
+    }
+    @Published var recordingStarted: Date?
+    @Published var meter = Array(repeating: CGFloat(0.15), count: 20)
+    var levels = Array(repeating: CGFloat(0.15), count: 20)
     private var lastMeterUpdate = Date.distantPast
-    private var lastServiceAttempt = Date.distantPast
-    private var launching: Task<ServiceEndpoint, Error>?
+    var lastServiceAttempt = Date.distantPast
     /// Без этого после сна дисплея macOS перестаёт отдавать системный звук.
-    private var noSleep: NSObjectProtocol?
+    var noSleep: NSObjectProtocol?
     /// Ошибка, пришедшая, пока субтитры запускались или останавливались.
     private var liveFailure: String?
     private var startCancelled = false
-    /// Ответ `refresh()` применяется, только если после него не начался другой запрос состояния модели.
-    private var statusRequest = 0
     /// Перезапуск сервиса попросили во время записи: он выполнится, когда фаза выйдет из записи.
     private var restartAfterStop = false
-    /// Идущая проверка с загрузкой весов. Не отменяется вместе с окном: её же ждут панель и повторное открытие.
-    private var modelLoad: (key: String, task: Task<Void, Error>)?
+
+    var modelStatus: ModelStatus { library.modelStatus }
+    var models: [ModelInfo] { library.models }
+    var selectedID: String {
+        get { library.selectedID }
+        set { library.selectedID = newValue }
+    }
+    var isImporting: Bool { library.isImporting }
+    var needsInstall: Bool { library.needsInstall }
+    var canRepairModel: Bool { library.canRepairModel }
 
     var isBusy: Bool {
         if isImporting { return true }
@@ -121,20 +107,42 @@ final class CaptureModel: ObservableObject {
         return "waveform"
     }
 
-    init() {
-        relay.onLevel = { [weak self] peak in
+    init(process: ServiceProcessManager, settings: AppSettings) {
+        self.process = process
+        self.settings = settings
+        library.session = self
+        library.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }.store(in: &libraryWatch)
+    }
+
+    private var libraryWatch = Set<AnyCancellable>()
+
+    /// Связывает процесс с фасадом. Вызывает только корень, синхронно, до показа окон.
+    func attach(_ recording: RecordingCoordinator) {
+        self.recording = recording
+        process.onProcessExit = { @Sendable [weak self] message in
+            Task { @MainActor in
+                guard let self else { return }
+                self.recording.noteProcessExit(message, connection: self.connection)
+            }
+        }
+        process.onEndpointChange = { [weak self] endpoint in
+            guard let self else { return }
+            self.endpoint = endpoint
+            if endpoint != nil {
+                self.serviceProblem = nil
+            }
+        }
+        relay.onLevel = { @Sendable [weak self] peak in
             Task { @MainActor in self?.noteLevel(peak) }
         }
-        let settings = AppSettings.shared
         settings.endpoint = { [weak self] in self?.endpoint }
         settings.onChange = { [weak self] in self?.applyOverlay() }
         settings.onOfflineSaved = { [weak self] in self?.restartServiceIfIdle() }
-        GlobalHotKey.shared.handler = { [weak self] in
-            Task { await self?.toggleFromHotKey() }
-        }
         settings.loadFromDisk()
         StatusBarQuitMenu.shared.watch(self)
-        Task { await self.watchServiceBuild() }
+        recording.startBuildWatch()
         let defaults = UserDefaults.standard
         guard defaults.object(forKey: SettingsKey.serviceDirectory) == nil else { return }
         let root = ProcessInfo.processInfo.environment["AUDIOSUB_ROOT"] ?? ""
@@ -142,83 +150,9 @@ final class CaptureModel: ObservableObject {
         defaults.set(root, forKey: SettingsKey.serviceDirectory)
     }
 
-    func refresh() async {
-        statusRequest += 1
-        let request = statusRequest
-        let service = serviceLocation()
-        needsInstall = !Installation.standard.isServiceInstalled
-            || !FileManager.default.fileExists(atPath: Installation.standard.vad.path)
-        guard FileManager.default.isExecutableFile(atPath: service.python.path) else {
-            models = []
-            selectedID = ""
-            modelStatus = .failed(service.missingHint)
-            return
-        }
-        do {
-            let list = try await ServiceRunner.list(service: service)
-            guard request == statusRequest else { return }
-            models = list.models
-            selectedID = list.active
-        } catch {
-            guard request == statusRequest else { return }
-            models = []
-            selectedID = ""
-            modelStatus = .failed(error.localizedDescription)
-            return
-        }
-        guard !selectedID.isEmpty else {
-            modelStatus = .unknown
-            return
-        }
-        do {
-            try await verify(selectedID, service: service)
-            guard request == statusRequest else { return }
-            modelStatus = .ready
-            lastServiceAttempt = .distantPast
-        } catch {
-            guard request == statusRequest else { return }
-            modelStatus = .failed(error.localizedDescription)
-        }
-    }
+    func refresh() async { await library.refresh() }
 
-    /// Наличие файлов ещё не значит, что модель грузится: битые веса падают только при загрузке.
-    /// Загрузка — секунда и сотни мегабайт, поэтому один раз на модель, дальше хватает проверки файлов.
-    private func verify(_ id: String, service: ServiceLocation) async throws {
-        let key = "\(service.python.path)|\(id)"
-        while let load = modelLoad, load.key != key {
-            _ = try? await load.task.value
-        }
-        if let load = modelLoad {
-            try await load.task.value
-            return
-        }
-        guard loadedModel != key else {
-            do {
-                try await ServiceRunner.check(service: service)
-            } catch {
-                if loadedModel == key {
-                    loadedModel = nil
-                }
-                throw error
-            }
-            return
-        }
-        let task = Task { @MainActor in
-            defer { self.modelLoad = nil }
-            try await ServiceRunner.check(load: true, service: service)
-            self.loadedModel = key
-        }
-        modelLoad = (key, task)
-        try await task.value
-    }
-
-    /// Встроенную модель «Установить» перекачивает по SHA256; для своей модели кнопка не поможет.
-    var canRepairModel: Bool {
-        if case .failed = modelStatus, selectedID == Pinned.modelID {
-            return true
-        }
-        return false
-    }
+    func activate(_ id: String) async { await library.activate(id) }
 
     /// Кнопка «Установить» видна только при ошибке, которую чинит установщик: макет в покое её не показывает.
     var offersInstall: Bool {
@@ -231,133 +165,31 @@ final class CaptureModel: ObservableObject {
         return false
     }
 
-    func activate(_ id: String) async {
-        guard !id.isEmpty else { return }
-        let service = serviceLocation()
-        statusRequest += 1
-        selectedID = id
-        do {
-            try await ServiceRunner.use(id: id, service: service)
-            try await verify(id, service: service)
-            modelStatus = .ready
-            if !isLive {
-                server?.stop()
-                server = nil
-                endpoint = nil
-                lastServiceAttempt = .distantPast
-                do {
-                    _ = try await ensureService()
-                    serviceProblem = nil
-                } catch {
-                    serviceProblem = error.localizedDescription
-                }
-            }
-        } catch {
-            modelStatus = .failed(error.localizedDescription)
+    func recordingSnapshot() -> RecordingSnapshot {
+        RecordingSnapshot(
+            phase: phase,
+            startCancelled: startCancelled,
+            liveFailure: liveFailure,
+            restartAfterStop: restartAfterStop,
+            isImporting: isImporting)
+    }
+
+    /// Флаги пишутся до фазы: `didSet` видит `restartAfterStop` уже обновлённым.
+    /// Повторная запись той же фазы не зовёт `didSet`, иначе отложенный перезапуск зациклится.
+    func applyRecording(_ step: RecordingStep) {
+        startCancelled = step.snapshot.startCancelled
+        liveFailure = step.snapshot.liveFailure
+        restartAfterStop = step.snapshot.restartAfterStop
+        if phase != step.snapshot.phase {
+            phase = step.snapshot.phase
         }
     }
 
-    /// Живые субтитры идут через ScreenCaptureKit: весь системный звук или выбранные приложения.
-    func start() async {
-        guard !isBusy else { return }
-        let service = serviceLocation()
-        switch modelStatus {
-        case .ready:
-            break
-        case .failed(let message):
-            phase = .failed(message: message, canOpenSettings: false)
-            return
-        case .unknown:
-            phase = .failed(message: "Нет модели. Нажмите «Установить».", canOpenSettings: false)
-            return
-        }
-        let prefs = AppSettings.shared.value
-        if prefs.audioSource == "applications" {
-            if !ScreenCaptureAudioSource.supportsApplicationFilter {
-                phase = .failed(message: "Этот захват не умеет выбирать приложения.", canOpenSettings: false)
-                return
-            }
-            if prefs.applicationIds.isEmpty {
-                phase = .failed(message: "Выберите приложения в настройках.", canOpenSettings: false)
-                return
-            }
-        }
-        if prefs.preventSleep {
-            noSleep = ProcessInfo.processInfo.beginActivity(
-                options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled],
-                reason: "Запись живых субтитров")
-        }
-        phase = .startingLive
-        recordingStarted = recordingStarted ?? Date()
-        liveLine = ""
-        livePartial = ""
-        liveFailure = nil
-        startCancelled = false
-        droppedSeconds = 0
-        restarts = []
-        connection += 1
-        do {
-            try await connectService(service, id: connection)
-            if startCancelled {
-                throw CancellationError()
-            }
-            let applicationIDs = prefs.audioSource == "applications" ? prefs.applicationIds : []
-            try await screenSource.startStreaming(
-                applicationIDs: applicationIDs,
-                onChunk: { [relay] data in relay.push(data) },
-                onStop: { [weak self] error in
-                    Task { @MainActor in await self?.liveFailed(error.localizedDescription) }
-                })
-            if startCancelled {
-                throw CancellationError()
-            }
-            if let liveFailure {
-                throw ServiceFailure(message: liveFailure)
-            }
-            subtitlePanel.show()
-            phase = .live
-        } catch {
-            await stopLive(graceful: false)
-            if startCancelled {
-                phase = .idle
-            } else if let capture = error as? AudioCaptureError, case .screenRecordingDenied = capture {
-                phase = .failed(message: CapturePermission.screenDenied, canOpenSettings: true)
-            } else {
-                phase = .failed(message: error.localizedDescription, canOpenSettings: false)
-            }
-        }
-    }
-
-    /// Во время запуска «Стоп» только ставит флаг: процесс сервиса остаётся для дашборда.
-    func stop() async {
-        switch phase {
-        case .startingLive:
-            startCancelled = true
-        case .live:
-            liveFailure = nil
-            await stopLive(graceful: true)
-            phase = liveFailure.map { .failed(message: $0, canOpenSettings: false) } ?? .idle
-        case .restarting:
-            await stopLive(graceful: false)
-            phase = .idle
-        default:
-            break
-        }
-    }
-
-    func quit() async {
-        switch phase {
-        case .live:
-            await stopLive(graceful: true)
-        case .startingLive, .restarting:
-            await stopLive(graceful: false)
-        default:
-            break
-        }
-        server?.stop()
-        server = nil
-        endpoint = nil
-        NSApp.terminate(nil)
+    @discardableResult
+    func stepRecording(_ event: RecordingEvent) -> RecordingStep {
+        let step = recordingTransition(recordingSnapshot(), event)
+        applyRecording(step)
+        return step
     }
 
     func openFolder() {
@@ -365,21 +197,19 @@ final class CaptureModel: ObservableObject {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
-            if !isBusy {
-                phase = .failed(message: "Не удалось создать \(folder.path): \(error.localizedDescription)", canOpenSettings: false)
-            }
+            stepRecording(.failFolder(message: "Не удалось создать \(folder.path): \(error.localizedDescription)"))
             return
         }
         NSWorkspace.shared.open(folder)
     }
 
-    private func received(_ subtitle: Subtitle) {
+    func received(_ subtitle: Subtitle) {
         if subtitle.partial {
             livePartial = subtitle.text
             if !subtitle.text.isEmpty {
                 liveLine = subtitle.text
             }
-            subtitlePanel.showPartial(subtitle.text)
+            overlay.showPartial(subtitle.text)
             return
         }
         livePartial = ""
@@ -387,41 +217,36 @@ final class CaptureModel: ObservableObject {
             liveLine = subtitle.text
             savedPhraseTick += 1
         }
-        subtitlePanel.append(subtitle.text)
+        overlay.append(subtitle.text)
     }
 
     /// Первая запись списка — самая новая: сервис сортирует по `started_at DESC`.
     func refreshLastSession() async {
         await prepareService()
         guard let endpoint else { return }
-        let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
+        let api = endpoint.client()
         if let sessions = try? await api.sessions(from: nil, to: nil) {
             lastSession = sessions.first
         }
     }
 
     /// Раз в две секунды сверяет `build` из /health с `build_id.py` на диске. Чужой процесс перезапускается.
-    private func watchServiceBuild() async {
+    func watchServiceBuild() async {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
             guard let endpoint else { continue }
-            let api = ServiceAPI(base: endpoint.httpBase, token: endpoint.token)
+            let api = endpoint.client()
             guard let health = try? await api.health() else { continue }
             await adoptBuild(health.build)
         }
     }
 
     private func adoptBuild(_ reported: String?) async {
-        guard let expected = ServiceBuild.expected(at: serviceLocation()) else { return }
-        guard reported != expected else {
-            buildRestarts = 0
-            return
-        }
-        guard buildRestarts < 2 else { return }
-        buildRestarts += 1
+        guard let reason = process.noteBuild(reported: reported, service: serviceLocation()) else { return }
         switch phase {
         case .live:
-            await restartService(after: "Сборка сервиса устарела: нужна \(expected)")
+            await recording.restartService(after: reason)
         case .startingLive, .restarting, .stopping, .installing:
             break
         default:
@@ -432,69 +257,23 @@ final class CaptureModel: ObservableObject {
 
     /// Поднимает `serve`, если его ещё нет. Повторный вызов во время загрузки ждёт тот же запуск.
     func prepareService() async {
-        if server?.isRunning == true, endpoint != nil { return }
+        if process.isServing { return }
         if serviceProblem != nil, Date().timeIntervalSince(lastServiceAttempt) < 15 { return }
         lastServiceAttempt = Date()
         do {
             let endpoint = try await ensureService()
-            await AppSettings.shared.pull(from: endpoint)
+            await settings.pull(from: endpoint)
             serviceProblem = nil
         } catch {
             serviceProblem = error.localizedDescription
         }
     }
 
-    private func ensureService() async throws -> ServiceEndpoint {
-        if let server, server.isRunning, let endpoint {
-            return endpoint
-        }
-        if let launching {
-            return try await launching.value
-        }
-        let task = Task { @MainActor in
-            try await self.launchService()
-        }
-        launching = task
-        do {
-            let value = try await task.value
-            launching = nil
-            return value
-        } catch {
-            launching = nil
-            throw error
-        }
-    }
-
-    private func launchService() async throws -> ServiceEndpoint {
-        server?.stop()
-        server = nil
-        endpoint = nil
-        switch modelStatus {
-        case .ready:
-            break
-        case .failed(let message):
-            throw ServiceFailure(message: message)
-        case .unknown:
-            throw ServiceFailure(message: "Нет модели. Нажмите «Установить».")
-        }
-        let httpPort = try freeLocalPort()
-        let server = SubtitleServer()
-        self.server = server
-        let offline = AppSettings.shared.value.offline
-        let ports = try await server.start(service: serviceLocation(), httpPort: httpPort, offline: offline) { [weak self, weak server] message in
-            Task { @MainActor in
-                guard let self, let server, self.server === server else { return }
-                self.endpoint = nil
-                await self.serviceFailed(message, connection: self.connection)
-            }
-        }
-        let endpoint = ServiceEndpoint(
-            wsPort: ports.ws,
-            httpBase: URL(string: "http://127.0.0.1:\(ports.http)")!,
-            token: server.token)
-        self.endpoint = endpoint
-        serviceProblem = nil
-        return endpoint
+    func ensureService() async throws -> ServiceEndpoint {
+        try await process.ensure(
+            service: serviceLocation(),
+            modelStatus: modelStatus,
+            offline: settings.value.offline)
     }
 
     private func noteLevel(_ peak: Float) {
@@ -507,192 +286,30 @@ final class CaptureModel: ObservableObject {
         meter = levels
     }
 
-    /// Поднимает сервис и сокет для подключения `id` и направляет в него звук.
-    private func connectService(_ service: ServiceLocation, id: Int) async throws {
-        _ = service
-        let endpoint = try await ensureService()
-        guard id == connection else { throw CancellationError() }
-        let socket = SubtitleSocket(
-            port: endpoint.wsPort,
-            token: endpoint.token,
-            onSubtitle: { [weak self] subtitle in
-                self?.received(subtitle)
-            },
-            onDrop: { [weak self] seconds in
-                self?.droppedSeconds += seconds
-            },
-            onFailure: { [weak self] message in
-                Task { await self?.serviceFailed(message, connection: id) }
-            })
-        self.socket = socket
-        relay.attach(socket)
-        socket.connect()
-    }
-
-    /// Сбой сервиса или связи. Во время записи сервис перезапускается, в остальных фазах это обычный сбой сессии.
-    private func serviceFailed(_ message: String, connection id: Int) async {
-        guard id == connection else { return }
-        switch phase {
-        case .live:
-            await restartService(after: message)
-        case .restarting:
-            // Сбой нового сервиса на старте `restartService` получит ошибкой из `connectService` и решит сам.
-            break
-        default:
-            await liveFailed(message)
-        }
-    }
-
-    static let maxRestarts = 3
-    private static let restartWindow: TimeInterval = 60
-
-    /// Захват звука, файл и запрет сна не трогаются; пока сервис поднимается, звук не распознаётся.
-    private func restartService(after message: String) async {
-        let now = Date()
-        restarts = restarts.filter { now.timeIntervalSince($0) < Self.restartWindow } + [now]
-        let service = serviceLocation()
-        guard restarts.count <= Self.maxRestarts else {
-            await stopLive(graceful: false)
-            phase = .failed(
-                message: "Сервис распознавания падает снова и снова, запись остановлена. Последняя ошибка: \(message)",
-                canOpenSettings: false)
-            return
-        }
-        phase = .restarting(attempt: restarts.count, reason: message)
-        connection += 1
-        let id = connection
-        relay.attach(nil)
-        socket?.close()
-        socket = nil
-        server?.stop()
-        server = nil
-        endpoint = nil
-        // 1, 2, 4 с: если сервис падает сразу при старте, он не крутится в цикле на полной скорости.
-        try? await Task.sleep(nanoseconds: UInt64(1 << (restarts.count - 1)) * 1_000_000_000)
-        guard id == connection else { return }
-        do {
-            try await connectService(service, id: id)
-            phase = .live
-        } catch {
-            guard id == connection else { return }
-            await restartService(after: error.localizedDescription)
-        }
-    }
-
-    /// Фаза меняется на `.stopping` до первого `await`, поэтому второй сбой или «Стоп» не запустят остановку повторно.
-    private func liveFailed(_ message: String) async {
-        switch phase {
-        case .startingLive, .stopping:
-            liveFailure = liveFailure ?? message
-        case .live, .restarting:
-            await stopLive(graceful: phase == .live)
-            phase = .failed(message: message, canOpenSettings: false)
-        default:
-            break
-        }
-    }
-
-    /// `graceful`: звук уже остановлен, но сервис ещё отдаёт последние фразы, и они попадают в файл до закрытия.
-    private func stopLive(graceful: Bool) async {
-        phase = .stopping
-        connection += 1
-        relay.attach(nil)
-        await screenSource.stopStreaming()
-        if graceful {
-            await socket?.finish()
-        }
-        socket?.close()
-        socket = nil
-        subtitlePanel.hide()
-        recordingStarted = nil
-        liveLine = ""
-        livePartial = ""
-        meter = Array(repeating: CGFloat(0.15), count: 20)
-        levels = meter
-        if let noSleep {
-            ProcessInfo.processInfo.endActivity(noSleep)
-        }
-        noSleep = nil
-    }
-
     func applyOverlay() {
-        let value = AppSettings.shared.value
-        subtitlePanel.apply(
-            fontSize: value.subtitleFontSize,
-            opacity: value.subtitleOpacity,
-            lines: value.subtitleLines,
-            widthPercent: value.subtitleWidth,
-            fit: value.subtitleFit)
-    }
-
-    func toggleFromHotKey() async {
-        if canStop {
-            await stop()
-        } else if !isBusy {
-            await start()
-        }
+        overlay.apply(settings.value)
     }
 
     func openSettings() {
         NSWorkspace.shared.open(CapturePermission.settingsURL)
     }
 
-    /// Скачивает и ставит всё нужное, затем регистрирует модель. Повторный запуск докачивает только недостающее.
-    func install() async {
-        guard !isBusy else { return }
-        guard let bundled = Bundle.main.url(forResource: "service", withExtension: nil) else {
-            phase = .failed(message: "В приложении нет исходников сервиса: пересоберите его.", canOpenSettings: false)
-            return
-        }
-        let installation = Installation.standard
-        phase = .installing(InstallProgress(title: "Готовлю установку"))
-        do {
-            try await Installer.install(into: installation, bundledService: bundled) { [weak self] progress in
-                Task { @MainActor in
-                    guard let self, case .installing = self.phase else { return }
-                    self.phase = .installing(progress)
-                }
-            }
-            phase = .installing(InstallProgress(title: "Проверяю модель"))
-            try await ServiceRunner.add(
-                directory: installation.model,
-                model: Pinned.modelID,
-                quantization: Pinned.quantization,
-                service: .installed(installation))
-            phase = .idle
-            await refresh()
-        } catch {
-            phase = .failed(message: error.localizedDescription, canOpenSettings: false)
-            await refresh()
-        }
-    }
+    func install() async { await library.install() }
 
     /// Офлайн-флаг читается при следующем `serve`. Во время записи процесс не трогаем: гасим его после остановки.
     func restartServiceIfIdle() {
-        switch phase {
-        case .installing, .startingLive, .live, .restarting, .stopping:
-            restartAfterStop = true
-            return
-        default:
-            break
-        }
-        restartAfterStop = false
-        server?.stop()
-        server = nil
-        endpoint = nil
+        let step = stepRecording(.deferServiceRestart)
+        guard case .recycleService = step.effect else { return }
+        process.stop()
     }
 
     func importModel(at url: URL) async throws {
-        isImporting = true
-        defer { isImporting = false }
-        try await ServiceRunner.importModel(directory: url, service: serviceLocation())
-        await refresh()
-        restartServiceIfIdle()
+        try await library.importModel(at: url)
     }
 
     /// Папка `service` из настроек или `AUDIOSUB_ROOT` — для разработки; без неё работает установка.
 
-    private func serviceLocation() -> ServiceLocation {
+    func serviceLocation() -> ServiceLocation {
         let path = defaultsString(SettingsKey.serviceDirectory)
         guard !path.isEmpty else { return .installed(.standard) }
         return .development(URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true))
@@ -716,6 +333,7 @@ final class StatusBarQuitMenu: NSObject {
     private var legacyTarget: AnyObject?
     private var legacyAction: Selector?
     private var showingMenu = false
+    private var menuScheduled = false
     private var watcher: Task<Void, Never>?
     private var rightClickMonitor: Any?
 
@@ -771,7 +389,7 @@ final class StatusBarQuitMenu: NSObject {
 
     @objc private func legacyClick(_ sender: NSStatusBarButton) {
         if Self.isSecondaryClick {
-            showMenu()
+            scheduleMenu()
             return
         }
         guard let legacyTarget, let legacyAction else { return }
@@ -782,21 +400,44 @@ final class StatusBarQuitMenu: NSObject {
         guard rightClickMonitor == nil else { return }
         rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown]) { [weak self] event in
             guard let self, let button = self.item?.button, event.window === button.window else { return event }
-            // Меню внутри монитора событий открывает вложенный цикл и роняет клик. Показ — на следующем проходе.
-            DispatchQueue.main.async { self.showMenu() }
+            // Меню внутри монитора событий открывает вложенный цикл и роняет клик.
+            self.scheduleMenu()
             return nil
         }
     }
 
+    /// Пока правая кнопка зажата, пункт оказывается под курсором и отпускание жмёт «Выйти».
+    private func scheduleMenu() {
+        guard !menuScheduled else { return }
+        menuScheduled = true
+        revealMenuAfterRelease()
+    }
+
+    private func revealMenuAfterRelease() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if Self.mouseHeld {
+                self.revealMenuAfterRelease()
+                return
+            }
+            self.menuScheduled = false
+            self.showMenu()
+        }
+    }
+
     private func showMenu() {
-        guard !showingMenu, let button = item?.button else { return }
+        guard !showingMenu, let button = item?.button, let window = button.window else { return }
         showingMenu = true
         defer { showingMenu = false }
         let menu = NSMenu()
+        menu.autoenablesItems = false
         let quit = NSMenuItem(title: "Выйти", action: #selector(quit(_:)), keyEquivalent: "q")
         quit.target = self
+        quit.isEnabled = true
         menu.addItem(quit)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: button)
+        let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        // Верх меню — нижний край иконки, сама кнопка остаётся на месте.
+        menu.popUp(positioning: nil, at: NSPoint(x: frame.minX, y: frame.minY), in: nil)
     }
 
     @objc private func quit(_ sender: Any?) {
@@ -804,7 +445,7 @@ final class StatusBarQuitMenu: NSObject {
             NSApp.terminate(nil)
             return
         }
-        Task { await model.quit() }
+        Task { await model.recording.quit() }
     }
 
     private static var isSecondaryClick: Bool {
@@ -820,14 +461,18 @@ final class StatusBarQuitMenu: NSObject {
             return false
         }
     }
+
+    private static var mouseHeld: Bool {
+        NSEvent.pressedMouseButtons & ((1 << 0) | (1 << 1)) != 0
+    }
 }
 
 @available(macOS 27, *)
-extension StatusBarQuitMenu: NSStatusItemExpandedInterfaceDelegate {
+extension StatusBarQuitMenu: @preconcurrency NSStatusItemExpandedInterfaceDelegate {
     func statusItem(_ statusItem: NSStatusItem, didBegin session: NSStatusItemExpandedInterfaceSession) {
         if Self.isSecondaryClick {
             session.cancel()
-            showMenu()
+            scheduleMenu()
             return
         }
         (wrapped as? NSStatusItemExpandedInterfaceDelegate)?
@@ -850,16 +495,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct AudioSubApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model = CaptureModel()
+    @StateObject private var root = AppCompositionRoot()
 
     var body: some Scene {
-        MenuBarExtra("AudioSub", systemImage: model.symbolName) {
-            PanelView(model: model)
+        MenuBarExtra("AudioSub", systemImage: root.model.symbolName) {
+            PanelView(model: root.model, settings: root.settings)
         }
         .menuBarExtraStyle(.window)
 
         Window("Субтитры", id: MainWindow.windowID) {
-            MainWindow(model: model)
+            MainWindow(model: root.model, settings: root.settings)
         }
         .defaultSize(width: 1120, height: 720)
         .windowResizability(.contentMinSize)
@@ -876,7 +521,7 @@ struct AudioSubApp: App {
 
 private struct PanelView: View {
     @ObservedObject var model: CaptureModel
-    @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject var settings: AppSettings
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -887,24 +532,24 @@ private struct PanelView: View {
             card
             modelRow
             Rectangle()
-                .fill(Palette.border)
+                .fill(ColorToken.border)
                 .frame(height: 1)
             actions
             if let hotkey = settings.value.hotkey?.title {
                 Text("\(hotkey) — старт и остановка с клавиатуры")
                     .font(.system(size: 11))
-                    .foregroundStyle(Palette.tertiary)
+                    .foregroundStyle(ColorToken.tertiary)
             }
         }
         .padding(17)
         .frame(width: 320, alignment: .leading)
-        .background(Palette.card)
+        .background(ColorToken.card)
         .overlay {
             RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(Palette.border, lineWidth: 1)
+                .strokeBorder(ColorToken.border, lineWidth: 1)
         }
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .tint(Palette.accent)
+        .tint(ColorToken.accent)
         .preferredColorScheme(.dark)
         .onAppear {
             Task {
@@ -923,17 +568,17 @@ private struct PanelView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(model.isRecording ? Palette.stop : Palette.tertiary)
+                .fill(model.isRecording ? ColorToken.stop : ColorToken.tertiary)
                 .frame(width: 9, height: 9)
             Text(model.isRecording ? "Идёт запись" : "Остановлено")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
             Spacer(minLength: 8)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 Text(clock(context.date))
                     .font(.system(size: 12.5, weight: .medium))
                     .monospacedDigit()
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(ColorToken.secondary)
             }
         }
         .frame(height: 18)
@@ -943,9 +588,9 @@ private struct PanelView: View {
         Button {
             Task {
                 if model.canStop {
-                    await model.stop()
+                    await model.recording.stop()
                 } else {
-                    await model.start()
+                    await model.recording.start()
                 }
             }
         } label: {
@@ -955,7 +600,7 @@ private struct PanelView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 44)
                 .contentShape(Rectangle())
-                .background(model.isRecording ? Palette.stop : Palette.accent, in: RoundedRectangle(cornerRadius: 8))
+                .background(model.isRecording ? ColorToken.stop : ColorToken.accent, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(PressableButtonStyle())
         .disabled(model.phase == .stopping || (model.isBusy && !model.canStop))
@@ -965,7 +610,7 @@ private struct PanelView: View {
         HStack(alignment: .center, spacing: 3) {
             ForEach(Array(model.meter.enumerated()), id: \.offset) { _, value in
                 Capsule()
-                    .fill(model.isRecording ? Palette.accent : Self.meterIdle)
+                    .fill(model.isRecording ? ColorToken.accent : Self.meterIdle)
                     .frame(width: 3, height: model.isRecording ? max(3, value * 28) : 3)
             }
         }
@@ -977,16 +622,16 @@ private struct PanelView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(cardTitle)
                 .font(.system(size: 11))
-                .foregroundStyle(Palette.tertiary)
+                .foregroundStyle(ColorToken.tertiary)
             Text(cardBody)
                 .font(.system(size: 13))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
             if model.isRecording, model.droppedSeconds >= 0.05 {
                 Text("Пропущено \(formatDropped(model.droppedSeconds)) с звука: распознавание не успевает")
                     .font(.system(size: 11))
-                    .foregroundStyle(Palette.tertiary)
+                    .foregroundStyle(ColorToken.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if case .failed(_, true) = model.phase, !model.isRecording {
@@ -995,7 +640,7 @@ private struct PanelView: View {
                 } label: {
                     Text("Открыть настройки")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Palette.accent)
+                        .foregroundStyle(ColorToken.accent)
                         .frame(minHeight: 28, alignment: .leading)
                         .contentShape(Rectangle())
                 }
@@ -1004,11 +649,11 @@ private struct PanelView: View {
             if case .installing(let progress) = model.phase {
                 ProgressView(value: progress.fraction)
                     .progressViewStyle(.linear)
-                    .tint(Palette.accent)
+                    .tint(ColorToken.accent)
                 if !progress.detail.isEmpty {
                     Text(progress.detail)
                         .font(.system(size: 11))
-                        .foregroundStyle(Palette.tertiary)
+                        .foregroundStyle(ColorToken.tertiary)
                         .lineLimit(1)
                 }
             }
@@ -1018,7 +663,7 @@ private struct PanelView: View {
                 } label: {
                     Text("Установить")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Palette.accent)
+                        .foregroundStyle(ColorToken.accent)
                         .frame(minHeight: 28, alignment: .leading)
                         .contentShape(Rectangle())
                 }
@@ -1030,7 +675,7 @@ private struct PanelView: View {
         .padding([.horizontal, .top], 12)
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.field, in: RoundedRectangle(cornerRadius: 10))
+        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private var modelRow: some View {
@@ -1038,14 +683,14 @@ private struct PanelView: View {
             HStack(spacing: 8) {
                 Text("Модель")
                     .font(.system(size: 13.5))
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(ColorToken.secondary)
                 Spacer(minLength: 8)
                 modelMenu
             }
             if model.isRecording {
                 Text("Запись идёт: модель сменится после остановки")
                     .font(.system(size: 11))
-                    .foregroundStyle(Palette.tertiary)
+                    .foregroundStyle(ColorToken.tertiary)
                     .multilineTextAlignment(.trailing)
             }
         }
@@ -1079,17 +724,17 @@ private struct PanelView: View {
         HStack(spacing: 11) {
             Text(title)
                 .font(.system(size: 13.5))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Image(systemName: "chevron.down")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(ColorToken.secondary)
         }
         .padding(.leading, 10)
         .padding(.trailing, 11)
         .frame(height: 30)
-        .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
     }
 
     private var actions: some View {
@@ -1103,10 +748,10 @@ private struct PanelView: View {
                     Text("Открыть окно")
                 }
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
                 .frame(maxWidth: .infinity, minHeight: 34)
                 .contentShape(Rectangle())
-                .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+                .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(PressableButtonStyle())
             iconButton("folder", label: "Открыть папку") {
@@ -1122,10 +767,10 @@ private struct PanelView: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
                 .frame(width: 34, height: 34)
                 .contentShape(Rectangle())
-                .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+                .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(PressableButtonStyle())
         .accessibilityLabel(label)

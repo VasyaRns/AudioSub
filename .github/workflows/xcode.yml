@@ -1,0 +1,35 @@
+name: xcode
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    # Типы вроде NSStatusItemExpandedInterfaceDelegate есть в SDK macOS 27, их нет в образе macos-15.
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - name: select Xcode
+        run: |
+          xcode=$(/bin/ls -d /Applications/Xcode_27*.app 2>/dev/null | /usr/bin/tail -n 1)
+          if [ -z "$xcode" ]; then xcode=/Applications/Xcode.app; fi
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+      - name: test
+        run: |
+          set -o pipefail
+          xcodebuild -project app/AudioSub.xcodeproj -scheme AudioSub -configuration Debug \
+            -destination 'platform=macOS' \
+            -derivedDataPath build \
+            CODE_SIGN_STYLE=Manual \
+            'CODE_SIGN_IDENTITY=-' \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM= \
+            test | tee /tmp/xcodebuild.log
+      - name: xcode errors
+        if: failure()
+        run: |
+          grep -E "error:|fatal error:|TEST FAILED" /tmp/xcodebuild.log | tail -n 40 | while IFS= read -r line; do
+            echo "::error::$line"
+          done

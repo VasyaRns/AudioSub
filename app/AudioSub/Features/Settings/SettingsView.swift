@@ -1,11 +1,10 @@
 import AppKit
 import Carbon
-import ScreenCaptureKit
 import SwiftUI
 
 struct SettingsPage: View {
     @ObservedObject var model: CaptureModel
-    @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject var settings: AppSettings
     @State private var glossaryOpen = false
     @State private var appsOpen = false
     @State private var recordingHotKey = false
@@ -22,11 +21,11 @@ struct SettingsPage: View {
                 VStack(alignment: .leading, spacing: 24) {
                     Text("Настройки")
                         .font(.system(size: 26, weight: .bold))
-                        .foregroundStyle(Palette.text)
+                        .foregroundStyle(ColorToken.text)
                     if !settings.saveError.isEmpty {
                         Text(settings.saveError)
                             .font(.system(size: 12))
-                            .foregroundStyle(Palette.stop)
+                            .foregroundStyle(ColorToken.stop)
                     }
 
                     group("Запись") { recording }
@@ -40,7 +39,7 @@ struct SettingsPage: View {
                 .padding(.bottom, 32)
                 .frame(maxWidth: 860, alignment: .leading)
                 // Ровно ширина панели, не .infinity: иначе документ шире окна и после прокрутки пусто.
-                .frame(width: proxy.size.width, alignment: .leading)
+                .frame(width: proxy.size.width, alignment: .center)
             }
             .scrollContentBackground(.hidden)
         }
@@ -95,14 +94,14 @@ struct SettingsPage: View {
                 Toggle("Не давать экрану засыпать", isOn: settings.edit(\.preventSleep))
                     .toggleStyle(.switch)
                     .labelsHidden()
-                    .tint(Palette.ok)
+                    .tint(ColorToken.ok)
             }
             divider
             row("Автопауза в тишине", caption: "Не создаёт пустых сессий") {
                 Toggle("Автопауза в тишине", isOn: settings.edit(\.pauseOnSilence))
                     .toggleStyle(.switch)
                     .labelsHidden()
-                    .tint(Palette.ok)
+                    .tint(ColorToken.ok)
             }
             divider
             row("Горячая клавиша", caption: hotKeyCaption) {
@@ -117,7 +116,7 @@ struct SettingsPage: View {
                 if model.models.isEmpty {
                     Text("Нет модели")
                         .font(.system(size: 13))
-                        .foregroundStyle(Palette.secondary)
+                        .foregroundStyle(ColorToken.secondary)
                 } else {
                     MenuField(
                         selection: modelSelection,
@@ -134,7 +133,7 @@ struct SettingsPage: View {
                 Toggle("Отбрасывать очень короткие фразы", isOn: settings.edit(\.dropShortPhrases))
                     .toggleStyle(.switch)
                     .labelsHidden()
-                    .tint(Palette.ok)
+                    .tint(ColorToken.ok)
             }
             divider
             row("Глоссарий замен", caption: glossaryCaption) {
@@ -212,7 +211,7 @@ struct SettingsPage: View {
                 Toggle("Подгонять размер под лимит строк", isOn: settings.edit(\.subtitleFit))
                     .toggleStyle(.switch)
                     .labelsHidden()
-                    .tint(Palette.ok)
+                    .tint(ColorToken.ok)
             }
         }
     }
@@ -223,38 +222,38 @@ struct SettingsPage: View {
                 Toggle("Только офлайн", isOn: settings.edit(\.offline, restartService: true))
                     .toggleStyle(.switch)
                     .labelsHidden()
-                    .tint(Palette.ok)
+                    .tint(ColorToken.ok)
             }
             divider
             row("Запускать при входе в систему", caption: settings.loginNote.isEmpty ? nil : settings.loginNote) {
                 Toggle("Запускать при входе в систему", isOn: settings.edit(\.launchAtLogin))
                     .toggleStyle(.switch)
                     .labelsHidden()
-                    .tint(Palette.ok)
+                    .tint(ColorToken.ok)
             }
             divider
             VStack(alignment: .leading, spacing: 8) {
                 Text("Токен Hugging Face")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(ColorToken.text)
                 Text("Для закрытых репозиториев. Хранится в Связке ключей, не в файле настроек.")
                     .font(.system(size: 12))
-                    .foregroundStyle(Palette.tertiary)
+                    .foregroundStyle(ColorToken.tertiary)
                 HStack(spacing: 10) {
                     SecureField("hf_…", text: $token)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
-                        .foregroundStyle(Palette.text)
+                        .foregroundStyle(ColorToken.text)
                         .padding(.horizontal, 10)
                         .frame(height: 32)
-                        .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
+                        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
                     Button("Сохранить") { saveToken() }
                         .buttonStyle(FieldButtonStyle())
                 }
                 if !tokenNote.isEmpty {
                     Text(tokenNote)
                         .font(.system(size: 12))
-                        .foregroundStyle(Palette.secondary)
+                        .foregroundStyle(ColorToken.secondary)
                 }
             }
             .padding(14)
@@ -288,7 +287,7 @@ struct SettingsPage: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(ColorToken.secondary)
                 .help("Убрать сочетание")
                 .accessibilityLabel("Сбросить горячую клавишу")
                 .focused($hotKeyClearFocused)
@@ -418,7 +417,7 @@ struct SettingsPage: View {
     ) -> some View {
         HStack(spacing: 10) {
             Slider(value: value, in: range)
-                .tint(Palette.accent)
+                .tint(ColorToken.accent)
                 .frame(width: 180)
             NumberField(value: number, range: numberRange, suffix: suffix)
                 .frame(width: 64)
@@ -457,17 +456,17 @@ struct SettingsPage: View {
     }
 
     private var divider: some View {
-        Divider().overlay(Palette.border)
+        Divider().overlay(ColorToken.border)
     }
 
     private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Palette.tertiary)
+                .foregroundStyle(ColorToken.tertiary)
                 .padding(.leading, 1)
             content()
-                .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
+                .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
         }
     }
 
@@ -477,11 +476,11 @@ struct SettingsPage: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(ColorToken.text)
                 if let caption, hasCaption {
                     Text(caption)
                         .font(.system(size: 11))
-                        .foregroundStyle(caption == settings.hotKeyError || caption == settings.loginNote ? Palette.stop : Palette.tertiary)
+                        .foregroundStyle(caption == settings.hotKeyError || caption == settings.loginNote ? ColorToken.stop : ColorToken.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -562,17 +561,17 @@ private struct MenuField<T: Hashable>: View {
             HStack(spacing: 6) {
                 Text(current)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(ColorToken.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(ColorToken.secondary)
             }
             .padding(.horizontal, 10)
             .frame(height: 28)
             .contentShape(Rectangle())
-            .background(Palette.field, in: RoundedRectangle(cornerRadius: 6))
+            .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 6))
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -585,11 +584,11 @@ private struct FieldButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Palette.text)
+            .foregroundStyle(ColorToken.text)
             .padding(.horizontal, 10)
             .frame(minHeight: 28)
             .contentShape(Rectangle())
-            .background(Palette.field, in: RoundedRectangle(cornerRadius: 6))
+            .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 6))
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
@@ -608,19 +607,19 @@ private struct NumberField: View {
                 .focused($focused)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: .infinity)
                 .onSubmit { commit() }
             Text(suffix)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(ColorToken.text)
                 .fixedSize()
         }
         .padding(.horizontal, 6)
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .trailing)
         .contentShape(Rectangle())
-        .background(Palette.field, in: RoundedRectangle(cornerRadius: 6))
+        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 6))
         .onAppear { sync() }
         .onChange(of: value.wrappedValue) { _, _ in
             if !focused { sync() }
@@ -715,14 +714,9 @@ private struct GlossarySheet: View {
     }
 }
 
-private struct RunningApp: Identifiable {
-    var id: String
-    var name: String
-}
-
 private struct ApplicationSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var apps: [RunningApp] = []
+    @State private var apps: [ShareableApp] = []
     @State private var selected: Set<String>
     @State private var error = ""
 
@@ -784,18 +778,7 @@ private struct ApplicationSheet: View {
 
     private func load() async {
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            let mine = Bundle.main.bundleIdentifier
-            var seen: [String: String] = [:]
-            for app in content.applications {
-                let id = app.bundleIdentifier
-                if id.isEmpty || id == mine || seen[id] != nil { continue }
-                let name = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
-                seen[id] = name.isEmpty ? id : name
-            }
-            apps = seen
-                .map { RunningApp(id: $0.key, name: $0.value) }
-                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            apps = try await ScreenCaptureAudioSource.runningApplications()
         } catch {
             self.error = error.localizedDescription
         }

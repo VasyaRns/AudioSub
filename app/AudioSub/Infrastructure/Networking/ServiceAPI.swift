@@ -4,6 +4,11 @@ struct ServiceEndpoint: Equatable {
     var wsPort: Int
     var httpBase: URL
     var token: String
+
+    /// Клиент этого процесса. Экраны не собирают адрес и токен сами.
+    func client() -> ServiceAPI {
+        ServiceAPI(base: httpBase, token: token)
+    }
 }
 
 struct ServiceHealth: Decodable {
@@ -162,7 +167,7 @@ struct ServiceAPI {
         url: String,
         revision: String,
         token: String,
-        onProgress: @escaping (Int, Int) -> Void
+        onProgress: @escaping @MainActor (Int, Int) -> Void
     ) async throws {
         var request = try makeRequest("/models/download", timeout: 60)
         request.httpMethod = "POST"
@@ -196,7 +201,7 @@ struct ServiceAPI {
             case "progress":
                 let received = event.received ?? 0
                 let total = event.total ?? 0
-                await MainActor.run { onProgress(received, total) }
+                await onProgress(received, total)
             case "done":
                 finished = true
             case "error":

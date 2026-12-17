@@ -1,37 +1,57 @@
 import CoreGraphics
 import CoreMedia
 import Foundation
+import os
 import ScreenCaptureKit
 
-final class ScreenCaptureAudioSource: NSObject, SCStreamOutput, SCStreamDelegate {
+struct ShareableApp: Identifiable, Equatable {
+    var id: String
+    var name: String
+}
+
+/// Кадр приходит с очереди `app.audiosub.sck`: её требует `addStreamOutput`, на кооперативный пул её не переносим.
+/// Старт и стоп зовёт координатор с главного актора. Делегат очереди — отдельный `NSObject`.
+final class ScreenCaptureAudioSource: Sendable {
     /// Живой захват идёт через ScreenCaptureKit, а он умеет фильтр `includingApplications`.
     static let supportsApplicationFilter = true
-    private let lock = NSLock()
-    private var onChunk: ((Data) -> Void)?
-    private var onStop: ((Error) -> Void)?
-    private var liveStream: SCStream?
+    private let session = CaptureSession()
+
+    /// Запущенные приложения для списка в настройках. Само приложение в список не входит.
+    static func runningApplications() async throws -> [ShareableApp] {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let mine = Bundle.main.bundleIdentifier
+        var seen: [String: String] = [:]
+        for app in content.applications {
+            let id = app.bundleIdentifier
+            if id.isEmpty || id == mine || seen[id] != nil { continue }
+            let name = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
+            seen[id] = name.isEmpty ? id : name
+        }
+        return seen
+            .map { ShareableApp(id: $0.key, name: $0.value) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
 
     /// Живой поток: `onChunk` получает PCM16 моно 16 кГц на очереди захвата, `onStop` — одна ошибка, после неё звук не идёт.
     func startStreaming(
         applicationIDs: [String] = [],
-        onChunk: @escaping (Data) -> Void,
-        onStop: @escaping (Error) -> Void
+        onChunk: @escaping @Sendable (Data) -> Void,
+        onStop: @escaping @Sendable (Error) -> Void
     ) async throws {
         let stream = try await makeStream(applicationIDs: applicationIDs)
-        setHandlers(onChunk: onChunk, onStop: onStop)
+        session.setHandlers(onChunk: onChunk, onStop: onStop)
         do {
             try await stream.startCapture()
         } catch {
-            clearHandlers()
+            session.clearHandlers()
             throw Self.normalize(error)
         }
-        liveStream = stream
+        session.remember(stream)
     }
 
     func stopStreaming() async {
-        clearHandlers()
-        guard let stream = liveStream else { return }
-        liveStream = nil
+        session.clearHandlers()
+        guard let stream = session.takeStream() else { return }
         try? await stream.stopCapture()
     }
 
@@ -68,56 +88,15 @@ final class ScreenCaptureAudioSource: NSObject, SCStreamOutput, SCStreamDelegate
         configuration.showsCursor = false
         configuration.queueDepth = 3
 
-        let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: session)
         let queue = DispatchQueue(label: "app.audiosub.sck")
-        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
-        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        try stream.addStreamOutput(session, type: .audio, sampleHandlerQueue: queue)
+        try stream.addStreamOutput(session, type: .screen, sampleHandlerQueue: queue)
         return stream
     }
 
-    private func setHandlers(onChunk: ((Data) -> Void)?, onStop: ((Error) -> Void)?) {
-        lock.lock()
-        self.onChunk = onChunk
-        self.onStop = onStop
-        lock.unlock()
-    }
-
-    private func clearHandlers() {
-        setHandlers(onChunk: nil, onStop: nil)
-    }
-
-    /// Возвращает обработчик остановки один раз и отключает живой поток.
-    private func takeStopHandler() -> ((Error) -> Void)? {
-        lock.lock()
-        defer { lock.unlock() }
-        let handler = onStop
-        onChunk = nil
-        onStop = nil
-        return handler
-    }
-
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        if type == .screen {
-            return
-        }
-        guard type == .audio else { return }
-        do {
-            let chunk = try Self.pcm16(from: sampleBuffer)
-            lock.lock()
-            let live = onChunk
-            lock.unlock()
-            live?(chunk.data)
-        } catch {
-            takeStopHandler()?(error)
-        }
-    }
-
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
-        takeStopHandler()?(Self.explainStop(error))
-    }
-
     /// Сырые описания SCStreamError ничего не говорят пользователю, поэтому частые причины названы явно.
-    private static func explainStop(_ error: Error) -> Error {
+    fileprivate static func explainStop(_ error: Error) -> Error {
         let nsError = error as NSError
         guard nsError.domain == SCStreamErrorDomain else { return error }
         switch SCStreamError.Code(rawValue: nsError.code) {
@@ -140,7 +119,7 @@ final class ScreenCaptureAudioSource: NSObject, SCStreamOutput, SCStreamDelegate
         return error
     }
 
-    private static func pcm16(from sampleBuffer: CMSampleBuffer) throws -> (data: Data, peak: Float) {
+    fileprivate static func pcm16(from sampleBuffer: CMSampleBuffer) throws -> (data: Data, peak: Float) {
         guard let format = CMSampleBufferGetFormatDescription(sampleBuffer),
               let asbdPointer = CMAudioFormatDescriptionGetStreamBasicDescription(format) else {
             throw AudioCaptureError.unsupportedFormat("нет AudioStreamBasicDescription")
@@ -195,6 +174,66 @@ final class ScreenCaptureAudioSource: NSObject, SCStreamOutput, SCStreamDelegate
             return (data, peak)
         }
         throw AudioCaptureError.unsupportedFormat("flags \(asbd.mFormatFlags), \(asbd.mBitsPerChannel) бит")
+    }
+}
+
+private struct CaptureHandlers {
+    var onChunk: (@Sendable (Data) -> Void)?
+    var onStop: (@Sendable (Error) -> Void)?
+    var liveStream: SCStream?
+}
+
+/// Делегат ScreenCaptureKit обязан быть `NSObject`, а `NSObject` не `Sendable`.
+/// Поэтому метка только у этого типа. Обработчики и поток лежат в замке.
+private final class CaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let handlers = OSAllocatedUnfairLock(uncheckedState: CaptureHandlers())
+
+    func setHandlers(onChunk: (@Sendable (Data) -> Void)?, onStop: (@Sendable (Error) -> Void)?) {
+        handlers.withLockUnchecked { state in
+            state.onChunk = onChunk
+            state.onStop = onStop
+        }
+    }
+
+    func clearHandlers() {
+        setHandlers(onChunk: nil, onStop: nil)
+    }
+
+    func remember(_ stream: SCStream) {
+        handlers.withLockUnchecked { $0.liveStream = stream }
+    }
+
+    func takeStream() -> SCStream? {
+        handlers.withLockUnchecked { state in
+            let stream = state.liveStream
+            state.liveStream = nil
+            return stream
+        }
+    }
+
+    private func takeStopHandler() -> (@Sendable (Error) -> Void)? {
+        handlers.withLockUnchecked { state in
+            let handler = state.onStop
+            state.onChunk = nil
+            state.onStop = nil
+            return handler
+        }
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        if type == .screen { return }
+        guard type == .audio else { return }
+        do {
+            let chunk = try ScreenCaptureAudioSource.pcm16(from: sampleBuffer)
+            let live = handlers.withLockUnchecked { $0.onChunk }
+            live?(chunk.data)
+        } catch {
+            takeStopHandler()?(error)
+        }
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        takeStopHandler()?(ScreenCaptureAudioSource.explainStop(error))
     }
 }
 

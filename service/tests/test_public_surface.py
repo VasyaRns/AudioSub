@@ -117,3 +117,16 @@ def test_health_names_are_the_library_module():
 def test_journal_names_are_the_library_module():
     for name in _JOURNAL:
         assert getattr(index, name) is getattr(journal, name)
+
+
+def test_phrase_filters_stay_on_server():
+    from service import filters, server
+
+    for name in (
+        "is_short_final",
+        "is_latin_noise",
+        "strip_mixed_latin",
+        "is_kept_acknowledgement",
+        "is_cyrillic_crumb",
+    ):
+        assert getattr(server, name) is getattr(filters, name)

@@ -167,13 +167,16 @@ final class LiveOverlay {
         panel.render(
             sysText: pagedText(for: .sys),
             micText: pagedText(for: .mic),
+            sysPhraseID: reducer.phraseID(for: .sys),
+            micPhraseID: reducer.phraseID(for: .mic),
             share: share,
             microphoneEnabled: settings.microphoneEnabled,
             appearElapsedMs: appearElapsed,
             appeared: appeared,
             fade: fadeAmount(now: now, reduceMotion: reduceMotion),
             status: statusText(),
-            reduceMotion: reduceMotion)
+            reduceMotion: reduceMotion,
+            nowMs: now)
     }
 
     private func statusText() -> String? {

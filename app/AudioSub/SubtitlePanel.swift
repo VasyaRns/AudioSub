@@ -79,7 +79,19 @@ final class SubtitlePanel {
         self.settings = settings
         canvas.settings = settings
         if panel.isVisible {
-            relayout(sysText: canvas.sysText, micText: canvas.micText, share: canvas.share, microphoneEnabled: settings.microphoneEnabled, appearElapsedMs: CaptionTiming.firstAppearMs, appeared: canvas.appeared, fade: Double(panel.alphaValue), status: canvas.status, reduceMotion: true)
+            relayout(
+                sysText: canvas.sysText,
+                micText: canvas.micText,
+                sysPhraseID: canvas.sysPhraseID,
+                micPhraseID: canvas.micPhraseID,
+                share: canvas.share,
+                microphoneEnabled: settings.microphoneEnabled,
+                appearElapsedMs: CaptionTiming.firstAppearMs,
+                appeared: canvas.appeared,
+                fade: Double(panel.alphaValue),
+                status: canvas.status,
+                reduceMotion: true,
+                nowMs: canvas.nowMs)
         }
     }
 
@@ -103,24 +115,30 @@ final class SubtitlePanel {
     func render(
         sysText: String,
         micText: String,
+        sysPhraseID: Int,
+        micPhraseID: Int,
         share: Double,
         microphoneEnabled: Bool,
         appearElapsedMs: Int,
         appeared: Bool,
         fade: Double,
         status: String?,
-        reduceMotion: Bool
+        reduceMotion: Bool,
+        nowMs: Int
     ) {
         relayout(
             sysText: sysText,
             micText: micText,
+            sysPhraseID: sysPhraseID,
+            micPhraseID: micPhraseID,
             share: share,
             microphoneEnabled: microphoneEnabled,
             appearElapsedMs: appearElapsedMs,
             appeared: appeared,
             fade: fade,
             status: status,
-            reduceMotion: reduceMotion)
+            reduceMotion: reduceMotion,
+            nowMs: nowMs)
     }
 
     fileprivate func markManual() {
@@ -186,13 +204,16 @@ final class SubtitlePanel {
     private func relayout(
         sysText: String,
         micText: String,
+        sysPhraseID: Int,
+        micPhraseID: Int,
         share: Double,
         microphoneEnabled: Bool,
         appearElapsedMs: Int,
         appeared: Bool,
         fade: Double,
         status: String?,
-        reduceMotion: Bool
+        reduceMotion: Bool,
+        nowMs: Int
     ) {
         let font = CaptionLayout.font(of: settings.subtitleFontSize)
         let lineHeight = CaptionLayout.lineHeight(for: font)
@@ -225,13 +246,17 @@ final class SubtitlePanel {
         canvas.update(
             sysText: sysText,
             micText: micText,
+            sysPhraseID: sysPhraseID,
+            micPhraseID: micPhraseID,
             geometry: geometry,
             settings: settings,
             status: status,
             appearElapsedMs: appearElapsedMs,
             appeared: appeared,
             reduceMotion: reduceMotion,
-            microphoneEnabled: microphoneEnabled)
+            microphoneEnabled: microphoneEnabled,
+            nowMs: nowMs,
+            contentWidth: contentWidth)
         persistFrame()
     }
 
@@ -259,13 +284,19 @@ final class CaptionCanvasView: NSView {
     var pinned = true
     private(set) var sysText = ""
     private(set) var micText = ""
+    private(set) var sysPhraseID = 0
+    private(set) var micPhraseID = 0
     private(set) var share = 1.0
     private(set) var status: String?
     private(set) var appeared = false
+    private(set) var nowMs = 0
     private var geometry = CaptionRegions.geometry(capacity: 2, share: 1)
     private var appearElapsedMs = CaptionTiming.firstAppearMs
     private var reduceMotion = false
     private var microphoneEnabled = false
+    private var sysMotion = ChannelMotion()
+    private var micMotion = ChannelMotion()
+    private var lastLayout: LayoutKey?
     private var hovering = false
     private var dragEdge: ResizeEdge?
     private var dragStart = NSPoint.zero
@@ -297,16 +328,22 @@ final class CaptionCanvasView: NSView {
     func update(
         sysText: String,
         micText: String,
+        sysPhraseID: Int,
+        micPhraseID: Int,
         geometry: CaptionRegionState,
         settings: SettingsDocument,
         status: String?,
         appearElapsedMs: Int,
         appeared: Bool,
         reduceMotion: Bool,
-        microphoneEnabled: Bool
+        microphoneEnabled: Bool,
+        nowMs: Int,
+        contentWidth: CGFloat
     ) {
         self.sysText = sysText
         self.micText = micText
+        self.sysPhraseID = sysPhraseID
+        self.micPhraseID = micPhraseID
         self.geometry = geometry
         self.share = geometry.share
         self.settings = settings
@@ -315,6 +352,34 @@ final class CaptionCanvasView: NSView {
         self.appeared = appeared
         self.reduceMotion = reduceMotion
         self.microphoneEnabled = microphoneEnabled
+        self.nowMs = nowMs
+        let layout = LayoutKey(
+            width: contentWidth,
+            height: bounds.height,
+            fontSize: settings.subtitleFontSize,
+            lines: settings.subtitleLines)
+        let snap = reduceMotion || (lastLayout != nil && lastLayout != layout)
+        lastLayout = layout
+        advance(
+            motion: &sysMotion,
+            text: sysText,
+            source: .sys,
+            phraseID: sysPhraseID,
+            width: channelWidth(for: .sys, contentWidth: contentWidth),
+            height: channelHeight(for: .sys),
+            snap: snap)
+        if microphoneEnabled {
+            advance(
+                motion: &micMotion,
+                text: micText,
+                source: .mic,
+                phraseID: micPhraseID,
+                width: channelWidth(for: .mic, contentWidth: contentWidth),
+                height: channelHeight(for: .mic),
+                snap: snap)
+        } else {
+            micMotion = ChannelMotion()
+        }
         pinButton.image = NSImage(systemSymbolName: pinned ? "pin.fill" : "pin", accessibilityDescription: "Закрепить субтитры")
         let channel = microphoneEnabled ? "Системный звук сверху, микрофон снизу" : "Системный звук"
         setAccessibilityValue([status, sysText, microphoneEnabled ? micText : nil, channel].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". "))
@@ -360,25 +425,20 @@ final class CaptionCanvasView: NSView {
             drawLines([status], in: content, font: font, lineHeight: lineHeight, color: NSColor.white.withAlphaComponent(0.7), opacity: 1)
             return
         }
-        let appear = CaptionMotion.firstAppear(
-            rows: [CaptionRow(id: CaptionRunID(source: .sys, phraseID: 0, row: 0), text: "x", latest: true)],
-            elapsedMs: appearElapsedMs,
-            reduceMotion: reduceMotion)
-        let textOpacity = (appear.opacity.values.first ?? 1) * settings.subtitleTextOpacity
         if microphoneEnabled && geometry.columns {
             let sysWidth = content.width * geometry.share
             let sysRect = NSRect(x: content.minX, y: content.minY, width: sysWidth, height: content.height)
             let micRect = NSRect(x: content.minX + sysWidth, y: content.minY, width: content.width - sysWidth, height: content.height)
-            drawChannel(sysText, source: .sys, in: sysRect, font: font, lineHeight: lineHeight, opacity: textOpacity)
-            drawChannel(micText, source: .mic, in: micRect, font: font, lineHeight: lineHeight, opacity: textOpacity)
+            drawChannel(sysMotion, source: .sys, in: sysRect, font: font, lineHeight: lineHeight)
+            drawChannel(micMotion, source: .mic, in: micRect, font: font, lineHeight: lineHeight)
         } else if microphoneEnabled {
             let sysHeight = content.height * geometry.share
             let sysRect = NSRect(x: content.minX, y: content.minY, width: content.width, height: sysHeight)
             let micRect = NSRect(x: content.minX, y: content.minY + sysHeight, width: content.width, height: content.height - sysHeight)
-            drawChannel(sysText, source: .sys, in: sysRect, font: font, lineHeight: lineHeight, opacity: textOpacity)
-            drawChannel(micText, source: .mic, in: micRect, font: font, lineHeight: lineHeight, opacity: textOpacity)
+            drawChannel(sysMotion, source: .sys, in: sysRect, font: font, lineHeight: lineHeight)
+            drawChannel(micMotion, source: .mic, in: micRect, font: font, lineHeight: lineHeight)
         } else {
-            drawChannel(sysText, source: .sys, in: content, font: font, lineHeight: lineHeight, opacity: textOpacity)
+            drawChannel(sysMotion, source: .sys, in: content, font: font, lineHeight: lineHeight)
         }
     }
 
@@ -428,28 +488,62 @@ final class CaptionCanvasView: NSView {
     @objc private func closePanel() { onClose?() }
 
     private func drawChannel(
-        _ text: String,
+        _ motion: ChannelMotion,
         source: CaptionSource,
         in rect: NSRect,
         font: NSFont,
-        lineHeight: CGFloat,
-        opacity: Double
+        lineHeight: CGFloat
     ) {
-        guard rect.height > 1, rect.width > 1, !text.isEmpty else { return }
+        guard rect.height > 1, rect.width > 1 else { return }
+        let frame = motion.frame(
+            appearElapsedMs: appearElapsedMs,
+            nowMs: nowMs,
+            lineHeight: lineHeight,
+            reduceMotion: reduceMotion)
+        guard !frame.rows.isEmpty else { return }
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect: rect).addClip()
         let color = CaptionPaint.color(
             source == .mic ? settings.subtitleMicColor : settings.subtitleSysColor,
             fallback: source == .mic ? NSColor(srgbRed: 0.62, green: 0.91, blue: 0.78, alpha: 1) : .white)
-        let limit = max(1, Int(floor(rect.height / max(lineHeight, 1))))
-        let rows = CaptionLayout.visibleRows(
-            text: text,
-            source: source,
-            phraseID: 0,
-            font: font,
-            width: rect.width,
-            limit: limit)
-        drawLines(rows.map(\.text), in: rect, font: font, lineHeight: lineHeight, color: color, opacity: opacity)
+        let textOpacity = settings.subtitleTextOpacity
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.minimumLineHeight = lineHeight
+        paragraph.maximumLineHeight = lineHeight
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.9)
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        shadow.shadowBlurRadius = 3
+        let fromIndex = Dictionary(uniqueKeysWithValues: motion.from.enumerated().map { ($0.element.id, $0.offset) })
+        let currentIndex = Dictionary(uniqueKeysWithValues: motion.current.enumerated().map { ($0.element.id, $0.offset) })
+        for row in frame.rows {
+            var opacity = (frame.opacity[row.id] ?? 1) * textOpacity
+            if motion.kind == .idle, !row.latest {
+                opacity *= 0.8
+            }
+            let offset = frame.offsetY[row.id] ?? 0
+            let base: Int
+            switch motion.kind {
+            case .replace:
+                base = 0
+            case .rollover:
+                base = fromIndex[row.id] ?? currentIndex[row.id] ?? 0
+            case .idle, .appear, .same:
+                base = currentIndex[row.id] ?? fromIndex[row.id] ?? 0
+            }
+            let drawn = NSAttributedString(string: row.text, attributes: [
+                .font: font,
+                .foregroundColor: color.withAlphaComponent(opacity),
+                .paragraphStyle: paragraph,
+                .shadow: shadow,
+            ])
+            // CaptionMotion считает смещение в неперевёрнутых координатах: плюс — вверх.
+            let lineY = rect.minY + CGFloat(base) * lineHeight - offset
+            drawn.draw(
+                with: NSRect(x: rect.minX, y: lineY, width: rect.width, height: lineHeight),
+                options: [.usesLineFragmentOrigin])
+        }
         NSGraphicsContext.restoreGraphicsState()
     }
 
@@ -483,6 +577,48 @@ final class CaptionCanvasView: NSView {
         }
     }
 
+    private func channelWidth(for source: CaptionSource, contentWidth: CGFloat) -> CGFloat {
+        if microphoneEnabled && geometry.columns {
+            return source == .sys ? contentWidth * geometry.share : contentWidth * (1 - geometry.share)
+        }
+        return contentWidth
+    }
+
+    private func channelHeight(for source: CaptionSource) -> CGFloat {
+        let content = max(1, bounds.height - CaptionLayout.inset * 2)
+        if microphoneEnabled && !geometry.columns {
+            return source == .sys ? content * geometry.share : content * (1 - geometry.share)
+        }
+        return content
+    }
+
+    private func advance(
+        motion: inout ChannelMotion,
+        text: String,
+        source: CaptionSource,
+        phraseID: Int,
+        width: CGFloat,
+        height: CGFloat,
+        snap: Bool
+    ) {
+        let font = CaptionLayout.font(of: settings.subtitleFontSize)
+        let lineHeight = CaptionLayout.lineHeight(for: font)
+        let limit = max(1, Int(floor(height / max(lineHeight, 1))))
+        let next = text.isEmpty ? [] : CaptionLayout.visibleRows(
+            text: text,
+            source: source,
+            phraseID: phraseID,
+            font: font,
+            width: max(40, width),
+            limit: limit)
+        motion.advance(
+            next: next,
+            nowMs: nowMs,
+            appearElapsedMs: appearElapsedMs,
+            reduceMotion: reduceMotion,
+            snap: snap || reduceMotion)
+    }
+
     private func edge(at point: NSPoint) -> ResizeEdge? {
         let grip: CGFloat = 8
         let left = point.x <= grip
@@ -500,6 +636,154 @@ final class CaptionCanvasView: NSView {
 
 private enum ResizeEdge {
     case left, right, top, bottom, bottomRight
+}
+
+private struct LayoutKey: Equatable {
+    var width: CGFloat
+    var height: CGFloat
+    var fontSize: CGFloat
+    var lines: Int
+}
+
+private enum ChannelMotionKind {
+    case idle, appear, same, rollover, replace
+}
+
+/// Состояние движения одного канала: хранит прошлые ряды и выбирает кадр `CaptionMotion`.
+private struct ChannelMotion {
+    var kind = ChannelMotionKind.idle
+    var from: [CaptionRow] = []
+    var current: [CaptionRow] = []
+    private var pending: [CaptionRow]?
+    private var startedAt = 0
+
+    mutating func advance(
+        next: [CaptionRow],
+        nowMs: Int,
+        appearElapsedMs: Int,
+        reduceMotion: Bool,
+        snap: Bool
+    ) {
+        if snap || reduceMotion {
+            settle(next)
+            return
+        }
+        finishIfNeeded(nowMs: nowMs, appearElapsedMs: appearElapsedMs)
+        if next == current {
+            return
+        }
+        if (kind == .rollover || kind == .replace), isBusy(nowMs: nowMs, appearElapsedMs: appearElapsedMs) {
+            pending = next
+            return
+        }
+        start(next: next, nowMs: nowMs, appearElapsedMs: appearElapsedMs)
+    }
+
+    func frame(appearElapsedMs: Int, nowMs: Int, lineHeight: CGFloat, reduceMotion: Bool) -> CaptionFrame {
+        switch kind {
+        case .idle:
+            return settledFrame(current)
+        case .appear:
+            return CaptionMotion.firstAppear(rows: current, elapsedMs: appearElapsedMs, reduceMotion: reduceMotion)
+        case .same:
+            return CaptionMotion.sameLine(
+                previous: from,
+                next: current,
+                elapsedMs: nowMs - startedAt,
+                reduceMotion: reduceMotion)
+        case .rollover:
+            return CaptionMotion.rollover(
+                previous: from,
+                next: current,
+                lineHeight: lineHeight,
+                elapsedMs: nowMs - startedAt,
+                reduceMotion: reduceMotion)
+        case .replace:
+            guard let next = current.first else { return settledFrame([]) }
+            return CaptionMotion.replaceSingleLine(
+                previous: from.first,
+                next: next,
+                elapsedMs: nowMs - startedAt,
+                reduceMotion: reduceMotion)
+        }
+    }
+
+    private mutating func finishIfNeeded(nowMs: Int, appearElapsedMs: Int) {
+        guard kind != .idle, !isBusy(nowMs: nowMs, appearElapsedMs: appearElapsedMs) else { return }
+        kind = .idle
+        from = current
+        if let pending {
+            self.pending = nil
+            start(next: pending, nowMs: nowMs, appearElapsedMs: appearElapsedMs)
+        }
+    }
+
+    private func isBusy(nowMs: Int, appearElapsedMs: Int) -> Bool {
+        switch kind {
+        case .idle:
+            return false
+        case .appear:
+            return appearElapsedMs < CaptionTiming.firstAppearMs
+        case .same:
+            return nowMs - startedAt < CaptionTiming.sameLineMs
+        case .rollover, .replace:
+            return nowMs - startedAt < CaptionTiming.lineChangeMs
+        }
+    }
+
+    private mutating func start(next: [CaptionRow], nowMs: Int, appearElapsedMs: Int) {
+        if next.isEmpty {
+            settle([])
+            return
+        }
+        if current.isEmpty {
+            kind = appearElapsedMs < CaptionTiming.firstAppearMs ? .appear : .idle
+            from = []
+            current = next
+            startedAt = nowMs
+            pending = nil
+            return
+        }
+        if keepsPrefix(current, next) {
+            if current.map(\.id) == next.map(\.id) {
+                current = next
+                return
+            }
+            from = current
+            current = next
+            kind = .same
+            startedAt = nowMs
+            return
+        }
+        from = current
+        current = next
+        kind = currentCountWasSingle && next.count == 1 ? .replace : .rollover
+        startedAt = nowMs
+    }
+
+    private var currentCountWasSingle: Bool { from.count == 1 }
+
+    private mutating func settle(_ rows: [CaptionRow]) {
+        kind = .idle
+        from = rows
+        current = rows
+        pending = nil
+    }
+
+    private func keepsPrefix(_ previous: [CaptionRow], _ next: [CaptionRow]) -> Bool {
+        guard next.count >= previous.count else { return false }
+        return zip(previous, next).allSatisfy { $0.id == $1.id }
+    }
+
+    private func settledFrame(_ rows: [CaptionRow]) -> CaptionFrame {
+        var opacity: [CaptionRunID: Double] = [:]
+        var offset: [CaptionRunID: CGFloat] = [:]
+        for row in rows {
+            opacity[row.id] = 1
+            offset[row.id] = 0
+        }
+        return CaptionFrame(rows: rows, opacity: opacity, offsetY: offset, blank: rows.isEmpty)
+    }
 }
 
 @MainActor

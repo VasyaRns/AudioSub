@@ -52,6 +52,11 @@ struct CaptionReducer: Sendable {
         mic.draftID = nil
     }
 
+    func phraseID(for source: CaptionSource) -> Int {
+        let state = source == .mic ? mic : sys
+        return state.draftID ?? state.committed.last?.id ?? 0
+    }
+
     func visibleText(for source: CaptionSource) -> String {
         let state = source == .mic ? mic : sys
         var parts = state.committed.map(\.text)

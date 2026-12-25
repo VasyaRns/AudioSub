@@ -129,6 +129,14 @@ struct PanelView: View {
                     .foregroundStyle(ColorToken.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let problem = model.microphoneProblem, !problem.isEmpty {
+                Text(problem)
+                    .font(TypeToken.font(TypeToken.caption))
+                    .foregroundStyle(ColorToken.stop)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("Ошибка микрофона")
+                    .accessibilityValue(problem)
+            }
             if case .failed(_, true) = model.phase, !model.isRecording {
                 Button {
                     model.openSettings()

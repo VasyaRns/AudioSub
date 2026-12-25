@@ -52,25 +52,27 @@ struct ModelsPage: View {
     var body: some View {
         GeometryReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: SpaceToken.page) {
                     header
                     addCard
                     installed
                     actions
                     if !notice.isEmpty {
                         Text(notice)
-                            .font(.system(size: 13))
+                            .font(TypeToken.font(TypeToken.body))
                             .foregroundStyle(ColorToken.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(32)
+                .padding(SpaceToken.modelsPage)
                 .frame(maxWidth: 860, alignment: .leading)
                 // Ровно ширина панели, не .infinity: иначе документ шире окна и после прокрутки пусто.
                 .frame(width: proxy.size.width, alignment: .center)
             }
             .scrollContentBackground(.hidden)
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Модели")
         .task { await model.refresh() }
         .onChange(of: link) { _, _ in
             // Ошибка прошлой проверки не должна висеть на уже исправленной строке.
@@ -82,34 +84,38 @@ struct ModelsPage: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: SpaceToken.sm) {
             Text("Модели")
-                .font(.system(size: 26, weight: .bold))
+                .font(TypeToken.font(TypeToken.pageTitle, weight: .bold))
                 .foregroundStyle(ColorToken.text)
+                .accessibilityAddTraits(.isHeader)
             Text("Скачайте по ссылке с Hugging Face или выберите папку вручную")
-                .font(.system(size: 13))
+                .font(TypeToken.font(TypeToken.body))
                 .foregroundStyle(ColorToken.secondary)
         }
     }
 
     private var addCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: SpaceToken.card) {
             Text("Добавить по ссылке")
-                .font(.system(size: 14, weight: .semibold))
+                .font(TypeToken.font(TypeToken.callout, weight: .semibold))
                 .foregroundStyle(ColorToken.text)
-            HStack(spacing: 10) {
-                HStack(spacing: 8) {
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: SpaceToken.control) {
+                HStack(spacing: SpaceToken.inline) {
                     Image(systemName: "link")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(ColorToken.tertiary)
+                        .font(TypeToken.font(TypeToken.footnote, weight: .medium))
+                        .foregroundStyle(ColorToken.secondary)
+                        .accessibilityHidden(true)
                     TextField("https://huggingface.co/ai-sage/GigaAM-v4", text: $link)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13))
+                        .font(TypeToken.font(TypeToken.body))
                         .foregroundStyle(ColorToken.text)
+                        .accessibilityLabel("Ссылка на модель")
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, SpaceToken.control)
                 .frame(height: 30)
-                .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 7))
+                .background(ColorToken.field, in: RoundedRectangle(cornerRadius: RadiusToken.field))
                 Button {
                     Task { await inspect() }
                 } label: {
@@ -123,13 +129,14 @@ struct ModelsPage: View {
                 .controlSize(.large)
                 .tint(ColorToken.accent)
                 .disabled(checking || downloadTask != nil || Self.modelLink(link).isEmpty)
+                .accessibilityLabel(checking ? "Проверка" : "Проверить")
             }
             result
-                .padding(.top, 2)
+                .padding(.top, SpaceToken.tight)
         }
-        .padding(18)
+        .padding(SpaceToken.cardPad)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
+        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: RadiusToken.panel))
     }
 
     @ViewBuilder
@@ -139,7 +146,7 @@ struct ModelsPage: View {
             EmptyView()
         case .failed(let message):
             Text(message)
-                .font(.system(size: 13))
+                .font(TypeToken.font(TypeToken.body))
                 .foregroundStyle(ColorToken.stop)
                 .fixedSize(horizontal: false, vertical: true)
         case .ready(let inspection):
@@ -150,12 +157,12 @@ struct ModelsPage: View {
     }
 
     private func resultCard(_ inspection: ModelInspection, progress: (Int, Int)?) -> some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
+        HStack(alignment: .center, spacing: SpaceToken.section) {
+            VStack(alignment: .leading, spacing: SpaceToken.inline) {
                 Text(inspection.repo)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(TypeToken.font(TypeToken.callout, weight: .semibold))
                     .foregroundStyle(ColorToken.text)
-                HStack(spacing: 6) {
+                HStack(spacing: SpaceToken.chip) {
                     if !inspection.license.isEmpty {
                         Chip(text: inspection.license.uppercased(), color: ColorToken.ok, tinted: true)
                     }
@@ -169,23 +176,25 @@ struct ModelsPage: View {
                 }
                 if inspection.supported {
                     Label(inspection.message, systemImage: "checkmark")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(TypeToken.font(TypeToken.footnote, weight: .medium))
                         .foregroundStyle(ColorToken.ok)
                 } else {
                     Text(inspection.message)
-                        .font(.system(size: 12))
+                        .font(TypeToken.font(TypeToken.footnote))
                         .foregroundStyle(ColorToken.stop)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let progress {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: SpaceToken.inline) {
                         Text(progressCaption(progress.0, progress.1))
-                            .font(.system(size: 11))
+                            .font(TypeToken.font(TypeToken.caption))
                             .foregroundStyle(ColorToken.secondary)
                         ProgressView(value: fraction(progress.0, progress.1))
                             .progressViewStyle(.linear)
                             .tint(ColorToken.accent)
                             .frame(maxWidth: 384)
+                            .accessibilityLabel("Загрузка модели")
+                            .accessibilityValue(progressCaption(progress.0, progress.1))
                     }
                 }
             }
@@ -201,24 +210,25 @@ struct ModelsPage: View {
                     .tint(ColorToken.accent)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 14)
+        .padding(.horizontal, SpaceToken.list)
+        .padding(.vertical, SpaceToken.list)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ColorToken.sidebar, in: RoundedRectangle(cornerRadius: 9))
+        .background(ColorToken.sidebar, in: RoundedRectangle(cornerRadius: RadiusToken.inset))
     }
 
     private var installed: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: SpaceToken.inline) {
             Text("Установленные")
-                .font(.system(size: 12))
+                .font(TypeToken.font(TypeToken.footnote))
                 .foregroundStyle(ColorToken.secondary)
+                .accessibilityAddTraits(.isHeader)
             if model.models.isEmpty {
                 Text("Пока нет установленных моделей")
-                    .font(.system(size: 13))
+                    .font(TypeToken.font(TypeToken.body))
                     .foregroundStyle(ColorToken.tertiary)
-                    .padding(16)
+                    .padding(SpaceToken.section)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
+                    .background(ColorToken.card, in: RoundedRectangle(cornerRadius: RadiusToken.panel))
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(model.models.enumerated()), id: \.element.id) { index, item in
@@ -228,28 +238,29 @@ struct ModelsPage: View {
                         installedRow(item)
                     }
                 }
-                .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
+                .background(ColorToken.card, in: RoundedRectangle(cornerRadius: RadiusToken.panel))
             }
         }
     }
 
     private func installedRow(_ item: ModelInfo) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: SpaceToken.card) {
             Button {
                 select(item)
             } label: {
-                HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .center, spacing: SpaceToken.card) {
                     Image(systemName: item.active ? "circle.fill" : "circle")
-                        .font(.system(size: 15))
+                        .font(TypeToken.font(TypeToken.headline))
                         .foregroundStyle(item.active ? ColorToken.accent : ColorToken.secondary)
                         .frame(width: 28, height: 28)
-                    VStack(alignment: .leading, spacing: 6) {
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: SpaceToken.chip) {
                         Text(item.name ?? item.id)
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(TypeToken.font(TypeToken.callout, weight: .semibold))
                             .foregroundStyle(ColorToken.text)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        HStack(spacing: 6) {
+                        HStack(spacing: SpaceToken.chip) {
                             if let language = spoken(item.language) {
                                 Chip(text: language)
                             }
@@ -261,13 +272,13 @@ struct ModelsPage: View {
                             }
                         }
                     }
-                    Spacer(minLength: 8)
+                    Spacer(minLength: SpaceToken.inline)
                     Text(item.speed.map { "×\($0)" } ?? "")
-                        .font(.system(size: 13))
+                        .font(TypeToken.font(TypeToken.body))
                         .foregroundStyle(ColorToken.secondary)
                         .frame(width: 44, alignment: .trailing)
                     Text(item.sizeBytes.map { "≈ \(approxBytes($0))" } ?? "")
-                        .font(.system(size: 13))
+                        .font(TypeToken.font(TypeToken.body))
                         .foregroundStyle(ColorToken.tertiary)
                         .frame(width: 80, alignment: .leading)
                 }
@@ -276,27 +287,31 @@ struct ModelsPage: View {
             }
             .buttonStyle(PressableButtonStyle())
             .disabled(item.active || model.isBusy)
-            HStack(spacing: 8) {
+            .accessibilityLabel(item.name ?? item.id)
+            .accessibilityValue(modelValue(item))
+            .accessibilityAddTraits(item.active ? .isSelected : [])
+            HStack(spacing: SpaceToken.inline) {
                 if item.update == true {
-                    Badge(text: "Есть обновление", color: ColorToken.accent)
+                    Chip(text: "Есть обновление", color: ColorToken.accent, tinted: true, verticalPadding: SpaceToken.sm)
                 }
                 if item.active {
-                    Badge(text: "Активна", color: ColorToken.ok)
+                    Chip(text: "Активна", color: ColorToken.ok, tinted: true, verticalPadding: SpaceToken.sm)
                 } else {
                     Button("Выбрать") { select(item) }
                         .buttonStyle(.bordered)
                         .controlSize(.large)
                         .disabled(model.isBusy)
+                        .accessibilityLabel("Выбрать \(item.name ?? item.id)")
                 }
             }
             .frame(minWidth: 190, alignment: .trailing)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, SpaceToken.section)
         .frame(minHeight: 64)
     }
 
     private var actions: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: SpaceToken.control) {
             Button {
                 chooseFolder()
             } label: {
@@ -416,6 +431,20 @@ struct ModelsPage: View {
         guard !item.active, !model.isBusy else { return }
         Task { await model.activate(item.id) }
     }
+
+    private func modelValue(_ item: ModelInfo) -> String {
+        var parts: [String] = []
+        if item.active { parts.append("Активна") }
+        if item.update == true { parts.append("Есть обновление") }
+        if let language = spoken(item.language) { parts.append(language) }
+        if let kind = item.kind { parts.append(kind == "streaming" ? "поток" : "офлайн") }
+        if let quantization = item.quantization, !quantization.isEmpty, quantization != "none" {
+            parts.append(quantization.uppercased())
+        }
+        if let speed = item.speed { parts.append("×\(speed)") }
+        if let size = item.sizeBytes { parts.append("≈ \(approxBytes(size))") }
+        return parts.joined(separator: ", ")
+    }
 }
 
 private enum CardPhase: Equatable {
@@ -424,35 +453,6 @@ private enum CardPhase: Equatable {
     case ready(ModelInspection)
     case downloading(ModelInspection, received: Int, total: Int)
     case failed(String)
-}
-
-private struct Chip: View {
-    var text: String
-    var color: Color = ColorToken.secondary
-    var tinted = false
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(tinted ? color.opacity(0.16) : ColorToken.field, in: RoundedRectangle(cornerRadius: 6))
-    }
-}
-
-private struct Badge: View {
-    var text: String
-    var color: Color
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(color.opacity(0.16), in: RoundedRectangle(cornerRadius: 6))
-    }
 }
 
 private extension ModelInspection {

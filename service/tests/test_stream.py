@@ -224,7 +224,8 @@ def test_server_sends_phrases_as_json():
     partials = [item for item in messages if item.get("partial")]
     assert [item["id"] for item in finals] == [1, 2]
     assert all(item["text"].startswith("фраза") for item in finals)
-    assert set(finals[0]) == {"id", "start", "end", "text"}
+    assert set(finals[0]) == {"id", "start", "end", "text", "source"}
+    assert finals[0]["source"] == "sys"
     assert finals[0]["start"] < finals[0]["end"] < finals[1]["start"]
     assert partials
     assert partials[0]["id"] == 1

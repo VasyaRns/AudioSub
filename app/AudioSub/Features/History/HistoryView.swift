@@ -4,9 +4,11 @@ import UniformTypeIdentifiers
 
 struct HistoryList: View {
     @ObservedObject var store: HistoryStore
+    var searchFocusTick = 0
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: SpaceToken.control) {
             searchField
             Picker("Период", selection: $store.filter) {
                 ForEach(HistoryRange.allCases) { item in
@@ -16,45 +18,59 @@ struct HistoryList: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(maxWidth: .infinity, minHeight: 28)
+            .accessibilityLabel("Период")
             if store.searchFailed {
                 Text("Поиск недоступен")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(TypeToken.font(TypeToken.caption, weight: .medium))
                     .foregroundStyle(ColorToken.stop)
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, SpaceToken.tight)
             } else if store.searching, !store.loadingMatches, !store.matchesFailed {
                 Text(HistoryFormat.matchSummary(matches: store.matchTotal, sessions: store.rows().count))
-                    .font(.system(size: 11))
+                    .font(TypeToken.font(TypeToken.caption))
                     .foregroundStyle(ColorToken.tertiary)
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, SpaceToken.tight)
             }
             sessions
         }
-        .padding(14)
+        .padding(SpaceToken.list)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(ColorToken.window)
         .tint(ColorToken.accent)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Список записей")
         .onChange(of: store.query) { _, _ in
             store.scheduleSearch()
         }
         .onChange(of: store.filter) { _, _ in
             Task { await store.reload() }
         }
+        .onChange(of: searchFocusTick) { _, _ in
+            searchFocused = true
+        }
+        .onAppear {
+            if searchFocusTick > 0 {
+                searchFocused = true
+            }
+        }
     }
 
     private var searchField: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: SpaceToken.inline) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(ColorToken.tertiary)
+                .font(TypeToken.font(TypeToken.body, weight: .medium))
+                .foregroundStyle(ColorToken.secondary)
+                .accessibilityHidden(true)
             TextField("Поиск", text: $store.query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(TypeToken.font(TypeToken.body))
                 .foregroundStyle(ColorToken.text)
+                .focused($searchFocused)
                 .onSubmit { Task { await store.commitSearchNow() } }
+                .accessibilityLabel("Поиск записей")
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, SpaceToken.control)
         .frame(height: 30)
-        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
+        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: RadiusToken.control))
     }
 
     @ViewBuilder
@@ -64,21 +80,23 @@ struct HistoryList: View {
             ProgressView()
                 .controlSize(.small)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel("Поиск")
         } else if groups.isEmpty {
             Text(emptyTitle)
-                .font(.system(size: 13))
+                .font(TypeToken.font(TypeToken.body))
                 .foregroundStyle(ColorToken.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
+                LazyVStack(alignment: .leading, spacing: SpaceToken.sm) {
                     ForEach(groups) { group in
                         Text(group.title)
-                            .font(.system(size: 11, weight: .medium))
+                            .font(TypeToken.font(TypeToken.caption, weight: .medium))
                             .foregroundStyle(ColorToken.tertiary)
-                            .padding(.horizontal, 2)
-                            .padding(.top, 6)
+                            .padding(.horizontal, SpaceToken.tight)
+                            .padding(.top, SpaceToken.chip)
+                            .accessibilityAddTraits(.isHeader)
                         ForEach(group.rows) { row in
                             sessionButton(row)
                         }
@@ -120,10 +138,10 @@ struct HistoryList: View {
         return Button {
             store.select(row.session.id)
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+            VStack(alignment: .leading, spacing: SpaceToken.sm) {
+                HStack(alignment: .firstTextBaseline, spacing: SpaceToken.chip) {
                     Text(HistoryFormat.rowTitle(name: row.session.name, id: row.session.id, startedAt: row.session.startedAt))
-                        .font(.system(size: 14, weight: .bold))
+                        .font(TypeToken.font(TypeToken.callout, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(ColorToken.text)
                         .lineLimit(1)
@@ -131,39 +149,43 @@ struct HistoryList: View {
                         Circle()
                             .fill(ColorToken.stop)
                             .frame(width: 7, height: 7)
-                            .accessibilityLabel("Идёт запись")
+                            .accessibilityHidden(true)
                     }
-                    Spacer(minLength: 8)
+                    Spacer(minLength: SpaceToken.inline)
                     Text(HistoryFormat.duration(row.session.durationS))
-                        .font(.system(size: 11))
+                        .font(TypeToken.font(TypeToken.caption))
                         .foregroundStyle(ColorToken.tertiary)
                         .monospacedDigit()
                 }
                 Text(HistoryFormat.rowMeta(phrases: row.session.phrases, matches: row.matchCount, searching: store.searching))
-                    .font(.system(size: 12, weight: .medium))
+                    .font(TypeToken.font(TypeToken.footnote, weight: .medium))
                     .foregroundStyle(store.searching ? ColorToken.accent : ColorToken.secondary)
                     .lineLimit(1)
                 if store.searching, !row.snippet.isEmpty {
                     Text(row.snippet)
-                        .font(.system(size: 11.5))
+                        .font(TypeToken.font(TypeToken.captionLoose))
                         .foregroundStyle(ColorToken.secondary)
-                        .lineSpacing(2)
+                        .lineSpacing(SpaceToken.tight)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
             }
-            .padding(12)
+            .padding(SpaceToken.card)
             .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
             .contentShape(Rectangle())
-            .background(selected ? ColorToken.accent.opacity(0.2) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+            .background(selected ? ColorToken.accent.opacity(0.2) : Color.clear, in: RoundedRectangle(cornerRadius: RadiusToken.card))
             .overlay {
                 if selected {
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: RadiusToken.card)
                         .strokeBorder(ColorToken.accent.opacity(0.7), lineWidth: 1)
                 }
             }
         }
         .buttonStyle(PressableButtonStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(HistoryFormat.rowTitle(name: row.session.name, id: row.session.id, startedAt: row.session.startedAt))
+        .accessibilityValue(sessionValue(row))
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
             Button("Переименовать") { store.rename(row.session) }
                 .disabled(row.session.active)
@@ -171,11 +193,26 @@ struct HistoryList: View {
                 .disabled(row.session.active)
         }
     }
+
+    private func sessionValue(_ row: HistoryRow) -> String {
+        var parts = [
+            HistoryFormat.duration(row.session.durationS),
+            HistoryFormat.rowMeta(phrases: row.session.phrases, matches: row.matchCount, searching: store.searching),
+        ]
+        if row.session.active {
+            parts.append("Идёт запись")
+        }
+        if store.searching, !row.snippet.isEmpty {
+            parts.append(row.snippet)
+        }
+        return parts.joined(separator: ", ")
+    }
 }
 
 struct HistoryReader: View {
     @ObservedObject var store: HistoryStore
     var livePartial: String
+    @ObservedObject var model: CaptureModel
     @State private var focus = TranscriptFocus()
     @State private var followTail = true
     /// Куда ведёт рельс. `nil` — пользователь листает текст сам.
@@ -202,6 +239,7 @@ struct HistoryReader: View {
                 ProgressView()
                     .controlSize(.small)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("Загрузка записи")
             } else {
                 ContentUnavailableView(
                     store.catalog.isEmpty ? "Записей пока нет" : "Выберите запись",
@@ -211,6 +249,8 @@ struct HistoryReader: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(ColorToken.window)
         .tint(ColorToken.accent)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Чтение записи")
         .onChange(of: store.mode) { _, _ in
             seekMs = nil
             Task { await store.loadRawIfNeeded() }
@@ -219,7 +259,33 @@ struct HistoryReader: View {
             seekMs = nil
             visibleMs = 0
             followTail = true
+            registerCopy()
         }
+        .onAppear { registerCopy() }
+        .onDisappear { model.historyCopyHandler = nil }
+    }
+
+    private func registerCopy() {
+        let store = store
+        let focus = focus
+        model.historyCopyHandler = {
+            guard let detail = store.selectedDetail() else { return }
+            let text = focus.selectedText() ?? Self.copiedBody(detail, store: store)
+            guard !text.isEmpty else { return }
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+        }
+    }
+
+    private static func copiedBody(_ detail: ServiceSessionDetail, store: HistoryStore) -> String {
+        guard store.mode == .feed, store.paragraphs else {
+            return HistoryFormat.plainText(detail.phrases.map(\.text))
+        }
+        let lines = detail.phrases.map {
+            FeedPhrase(startMs: $0.startMs, endMs: $0.endMs, ts: $0.ts, text: $0.text)
+        }
+        return HistoryFormat.paragraphText(HistoryFormat.paragraphs(lines))
     }
 
     private func reader(_ detail: ServiceSessionDetail) -> some View {
@@ -253,28 +319,30 @@ struct HistoryReader: View {
                 query: query,
                 current: index)
         let pinToEnd = detail.session.active && followTail && !store.searching
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+        return VStack(alignment: .leading, spacing: SpaceToken.list) {
+            HStack(alignment: .center, spacing: SpaceToken.card) {
+                VStack(alignment: .leading, spacing: SpaceToken.tight) {
                     Text(heading.title)
-                        .font(.system(size: 22, weight: .bold))
+                        .font(TypeToken.font(TypeToken.readerTitle, weight: .bold))
                         .foregroundStyle(ColorToken.text)
                         .lineLimit(2)
+                        .accessibilityAddTraits(.isHeader)
                     if detail.session.active {
                         Text("● Идёт запись")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(TypeToken.font(TypeToken.body, weight: .medium))
                             .foregroundStyle(ColorToken.stop)
+                            .accessibilityLabel("Идёт запись")
                     }
                     if let subtitle = heading.subtitle {
                         Text(subtitle)
-                            .font(.system(size: 13))
+                            .font(TypeToken.font(TypeToken.body))
                             .foregroundStyle(ColorToken.secondary)
                     }
                 }
-                Spacer(minLength: 12)
+                Spacer(minLength: SpaceToken.card)
                 toolbar(detail)
             }
-            HStack(spacing: 12) {
+            HStack(spacing: SpaceToken.card) {
                 chips(detail.session)
                 Picker("Вид", selection: $store.mode) {
                     Text("Лента").tag(ReaderMode.feed)
@@ -285,6 +353,7 @@ struct HistoryReader: View {
                 .fixedSize()
                 .frame(minHeight: 28)
                 .help("Лента или исходный markdown")
+                .accessibilityLabel("Вид")
                 Picker("Абзацы", selection: $store.paragraphs) {
                     Text("Абзацы").tag(true)
                     Text("Построчно").tag(false)
@@ -295,6 +364,7 @@ struct HistoryReader: View {
                 .frame(minHeight: 28)
                 .disabled(store.mode != .feed)
                 .help("Абзацы только на экране. Файл и SRT остаются по фразам")
+                .accessibilityLabel("Абзацы")
             }
             if store.searching {
                 matchBar(count: count, index: index)
@@ -307,16 +377,17 @@ struct HistoryReader: View {
             } else if store.mode == .raw && store.rawText == nil {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("Загрузка markdown")
             } else if detail.phrases.isEmpty && store.mode == .feed && hypothesis.isEmpty {
                 Text("В записи пока нет фраз")
-                    .font(.system(size: 13))
+                    .font(TypeToken.font(TypeToken.body))
                     .foregroundStyle(ColorToken.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 let durationMs = max(detail.session.durationS * 1000, detail.phrases.map(\.endMs).max() ?? 0)
                 let showRail = store.mode == .feed && durationMs > 0 && !shown.anchors.isEmpty
                 ZStack(alignment: .bottom) {
-                    HStack(alignment: .top, spacing: 8) {
+                    HStack(alignment: .top, spacing: SpaceToken.inline) {
                         TranscriptView(
                             text: shown.text,
                             anchors: shown.anchors,
@@ -343,7 +414,7 @@ struct HistoryReader: View {
                                         seekToken += 1
                                     }
                                 })
-                                .frame(width: 28)
+                                .frame(width: TimeRail.width)
                                 .frame(maxHeight: .infinity)
                         }
                     }
@@ -352,31 +423,33 @@ struct HistoryReader: View {
                             followTail = true
                         } label: {
                             Text("К концу ↓")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(TypeToken.font(TypeToken.footnote, weight: .medium))
                                 .foregroundStyle(ColorToken.text)
-                                .padding(.horizontal, 12)
+                                .padding(.horizontal, SpaceToken.card)
                                 .frame(minHeight: 28)
                                 .contentShape(Capsule())
                                 .background(ColorToken.field, in: Capsule())
                         }
                         .buttonStyle(PressableButtonStyle())
-                        .padding(.bottom, 8)
+                        .accessibilityLabel("К концу записи")
+                        .padding(.bottom, SpaceToken.inline)
                     }
                 }
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 22)
+        .padding(.horizontal, SpaceToken.page)
+        .padding(.vertical, SpaceToken.reader)
         .frame(maxWidth: 840, maxHeight: .infinity, alignment: .topLeading)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func toolbar(_ detail: ServiceSessionDetail) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: SpaceToken.inline) {
             ReaderButton(title: "Копировать", systemImage: "doc.on.doc") {
                 copy(detail)
             }
             .disabled(detail.phrases.isEmpty)
+            .accessibilityLabel("Копировать")
             Menu {
                 Button("Markdown") { export(.markdown, detail: detail) }
                 Button("Текст") { export(.text, detail: detail) }
@@ -385,48 +458,51 @@ struct HistoryReader: View {
                 ReaderLabel(title: "Экспорт", systemImage: "square.and.arrow.down")
             }
             .menuStyle(.button)
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .menuIndicator(.hidden)
             .fixedSize()
+            .accessibilityLabel("Экспорт")
             Button {
                 reveal(detail.session.id)
             } label: {
                 Image(systemName: "folder")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(TypeToken.font(TypeToken.callout, weight: .medium))
                     .foregroundStyle(ColorToken.text)
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
-                    .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
+                    .background(ColorToken.field, in: RoundedRectangle(cornerRadius: RadiusToken.control))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .accessibilityLabel("Показать в Finder")
         }
     }
 
     private func chips(_ session: ServiceSession) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                HistoryChip(text: HistoryFormat.duration(session.durationS))
-                HistoryChip(text: HistoryFormat.phraseCount(session.phrases))
-                HistoryChip(text: HistoryFormat.wordCount(session.words))
-                HistoryChip(text: HistoryFormat.wordsPerMinute(words: session.words, durationS: session.durationS))
+            HStack(spacing: SpaceToken.chip) {
+                Chip(text: HistoryFormat.duration(session.durationS), weight: .regular, shape: .capsule)
+                Chip(text: HistoryFormat.phraseCount(session.phrases), weight: .regular, shape: .capsule)
+                Chip(text: HistoryFormat.wordCount(session.words), weight: .regular, shape: .capsule)
+                Chip(text: HistoryFormat.wordsPerMinute(words: session.words, durationS: session.durationS), weight: .regular, shape: .capsule)
                 if let model = HistoryFormat.modelTitle(session.modelId) {
-                    HistoryChip(text: model)
+                    Chip(text: model, weight: .regular, shape: .capsule)
                 }
             }
         }
         .frame(height: 22)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Сведения о записи")
     }
 
     private func matchBar(count: Int, index: Int) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: SpaceToken.control) {
             Text("Совпадения: \(count.formatted())")
-                .font(.system(size: 12))
+                .font(TypeToken.font(TypeToken.footnote))
                 .foregroundStyle(ColorToken.secondary)
-            Spacer(minLength: 8)
+            Spacer(minLength: SpaceToken.inline)
             if count > 0 {
                 Text("\(index + 1) из \(count.formatted())")
-                    .font(.system(size: 12))
+                    .font(TypeToken.font(TypeToken.footnote))
                     .foregroundStyle(ColorToken.text)
                     .monospacedDigit()
             }
@@ -437,9 +513,10 @@ struct HistoryReader: View {
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .disabled(count == 0 || index <= 0)
             .accessibilityLabel("Предыдущее совпадение")
+            .accessibilityValue(count > 0 ? "\(index + 1) из \(count.formatted())" : "Нет совпадений")
             Button {
                 store.matchIndex = min(count - 1, index + 1)
             } label: {
@@ -447,15 +524,19 @@ struct HistoryReader: View {
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .disabled(count == 0 || index >= count - 1)
             .accessibilityLabel("Следующее совпадение")
+            .accessibilityValue(count > 0 ? "\(index + 1) из \(count.formatted())" : "Нет совпадений")
         }
-        .font(.system(size: 11, weight: .semibold))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Совпадения")
+        .accessibilityValue(count > 0 ? "\(index + 1) из \(count.formatted())" : "Нет совпадений")
+        .font(TypeToken.font(TypeToken.caption, weight: .semibold))
         .foregroundStyle(ColorToken.text)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, SpaceToken.card)
         .frame(height: 30)
-        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 8))
+        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: RadiusToken.control))
     }
 
     private func clampedIndex(count: Int) -> Int {
@@ -473,13 +554,7 @@ struct HistoryReader: View {
 
     /// Выделение копируется как есть. Без него абзацы склеиваются, построчный вид остаётся по фразе.
     private func copiedBody(_ detail: ServiceSessionDetail) -> String {
-        guard store.mode == .feed, store.paragraphs else {
-            return HistoryFormat.plainText(detail.phrases.map(\.text))
-        }
-        let lines = detail.phrases.map {
-            FeedPhrase(startMs: $0.startMs, endMs: $0.endMs, ts: $0.ts, text: $0.text)
-        }
-        return HistoryFormat.paragraphText(HistoryFormat.paragraphs(lines))
+        Self.copiedBody(detail, store: store)
     }
 
     private func reveal(_ id: String) {
@@ -537,34 +612,21 @@ private enum ExportKind {
     case srt
 }
 
-private struct HistoryChip: View {
-    var text: String
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(ColorToken.secondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(ColorToken.field, in: Capsule())
-    }
-}
-
 private struct ReaderLabel: View {
     var title: String
     var systemImage: String
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: SpaceToken.chip) {
             Image(systemName: systemImage)
             Text(title)
         }
-        .font(.system(size: 13, weight: .medium))
+        .font(TypeToken.font(TypeToken.body, weight: .medium))
         .foregroundStyle(ColorToken.text)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, SpaceToken.card)
         .frame(minHeight: 28)
         .contentShape(Rectangle())
-        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
+        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: RadiusToken.control))
     }
 }
 
@@ -577,7 +639,7 @@ private struct ReaderButton: View {
         Button(action: action) {
             ReaderLabel(title: title, systemImage: systemImage)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
     }
 }
 
@@ -660,8 +722,8 @@ private struct TranscriptDocument {
         let result = NSMutableAttributedString()
         var ranges: [NSRange] = []
         let style = NSMutableParagraphStyle()
-        style.lineSpacing = 3
-        style.paragraphSpacing = 2
+        style.lineSpacing = SpaceToken.xs
+        style.paragraphSpacing = SpaceToken.tight
         for line in lines(of: raw) {
             if let parts = phraseLine(line) {
                 append(result, parts.prefix, font: timeFont, color: ColorToken.AppKit.secondary, style: style)
@@ -682,7 +744,7 @@ private struct TranscriptDocument {
     }
 
     private static func paint(_ text: NSMutableAttributedString, ranges: [NSRange], current: Int) {
-        let bold = NSFont.systemFont(ofSize: 15, weight: .bold)
+        let bold = TypeToken.AppKit.font(TypeToken.headline, weight: .bold)
         for (index, range) in ranges.enumerated() {
             guard NSMaxRange(range) <= text.length else { continue }
             text.addAttribute(.foregroundColor, value: ColorToken.AppKit.accent, range: range)
@@ -752,13 +814,13 @@ private struct TranscriptDocument {
         style.tabStops = [NSTextTab(textAlignment: .left, location: 74)]
         style.headIndent = 74
         style.firstLineHeadIndent = 0
-        style.paragraphSpacing = 18
-        style.lineSpacing = 4
+        style.paragraphSpacing = SpaceToken.cardPad
+        style.lineSpacing = SpaceToken.sm
         return style
     }
 
-    private static let bodyFont = NSFont.systemFont(ofSize: 15)
-    private static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    private static let bodyFont = TypeToken.AppKit.font(TypeToken.headline)
+    private static let timeFont = TypeToken.AppKit.monospacedDigit(TypeToken.footnote, weight: .regular)
 }
 
 private final class TailScroll: NSScrollView {
@@ -791,7 +853,7 @@ private struct TranscriptView: NSViewRepresentable {
         textView.isRichText = true
         textView.drawsBackground = false
         textView.backgroundColor = .clear
-        textView.textContainerInset = NSSize(width: 0, height: 4)
+        textView.textContainerInset = NSSize(width: 0, height: SpaceToken.sm)
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
@@ -1000,6 +1062,9 @@ private struct TranscriptView: NSViewRepresentable {
 
 /// Минуты записи вместо полосы прокрутки. Плашка — текущее время, её тащат; риск переносит к этой минуте.
 private struct TimeRail: View {
+    /// 10 pt «ЧЧ:ММ» с monospacedDigit не влезает в прежние 28 pt.
+    static let width: CGFloat = 40
+
     var startedAt: String
     var durationMs: Int
     var visibleMs: Int
@@ -1014,29 +1079,31 @@ private struct TimeRail: View {
             let thumbY = y(for: shown, height: height)
             ZStack(alignment: .topLeading) {
                 ForEach(ticks(height: height)) { tick in
-                    if abs(y(for: tick.ms, height: height) - thumbY) > 14 {
+                    if abs(y(for: tick.ms, height: height) - thumbY) > 16 {
                         Text(label(tick.ms))
-                            .font(.system(size: 8))
+                            .font(TypeToken.font(TypeToken.railTick))
                             .monospacedDigit()
                             .foregroundStyle(ColorToken.tertiary)
                             .lineLimit(1)
-                            .frame(width: 28, alignment: .trailing)
-                            .offset(y: y(for: tick.ms, height: height) - 5)
+                            .frame(width: Self.width, alignment: .trailing)
+                            .offset(y: y(for: tick.ms, height: height) - 6)
+                            .accessibilityHidden(true)
                     }
                 }
                 Text(label(shown))
-                    .font(.system(size: 9, weight: .medium))
+                    .font(TypeToken.font(TypeToken.railTick, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(ColorToken.text)
                     .lineLimit(1)
-                    .padding(.horizontal, 3)
+                    .padding(.horizontal, SpaceToken.xs)
                     .frame(height: 18)
                     .background(ColorToken.field, in: Capsule())
                     .fixedSize()
-                    .frame(width: 28, alignment: .trailing)
+                    .frame(width: Self.width, alignment: .trailing)
                     .offset(y: min(max(0, thumbY - 9), height - 18))
+                    .accessibilityHidden(true)
             }
-            .frame(width: 28, height: height, alignment: .topLeading)
+            .frame(width: Self.width, height: height, alignment: .topLeading)
             .contentShape(Rectangle())
             .highPriorityGesture(DragGesture(minimumDistance: 0).onChanged { value in
                 let next = min(max(0, value.location.y), height)

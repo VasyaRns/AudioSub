@@ -39,11 +39,19 @@ def defaults() -> dict:
         "folder": "",
         "format": "md",
         "retention_days": None,
-        "subtitle_font_size": 22,
-        "subtitle_opacity": 0.7,
+        "subtitle_font_size": 30,
+        "subtitle_opacity": 0.78,
         "subtitle_lines": 2,
         "subtitle_width": 50,
         "subtitle_fit": False,
+        "subtitle_sys_color": "#FFFFFF",
+        "subtitle_mic_color": "#9FE8C7",
+        "subtitle_background": "#000000",
+        "subtitle_collapse_s": 6,
+        "subtitle_autohide": False,
+        "subtitle_autohide_s": 4,
+        "subtitle_text_opacity": 1.0,
+        "microphone_enabled": False,
         "offline": False,
         "launch_at_login": False,
     }
@@ -122,7 +130,16 @@ def _field(key: str, value):
         if value not in _FORMATS:
             raise ServiceError("invalid_settings", "Формат: md, txt или srt")
         return value
-    if key in ("prevent_sleep", "pause_on_silence", "offline", "launch_at_login", "subtitle_fit", "drop_short_phrases"):
+    if key in (
+        "prevent_sleep",
+        "pause_on_silence",
+        "offline",
+        "launch_at_login",
+        "subtitle_fit",
+        "drop_short_phrases",
+        "microphone_enabled",
+        "subtitle_autohide",
+    ):
         if not isinstance(value, bool):
             raise ServiceError("invalid_settings", f"{key} должен быть true или false")
         return value
@@ -142,14 +159,27 @@ def _field(key: str, value):
         number = float(value)
         if number != number or number < 0 or number > 10000:
             raise ServiceError("invalid_settings", "subtitle_font_size должен быть числом")
-        # Раньше ползунок был 12…48. На экране теперь 14…40, шаг 1.
-        return float(min(40, max(14, round(number))))
+        # Старый файл с 14…40 читается и зажимается в 18…50.
+        return float(min(50, max(18, round(number))))
     if key == "subtitle_opacity":
         return _number(key, value, 0, 1)
+    if key == "subtitle_text_opacity":
+        return _number(key, value, 0, 1)
     if key == "subtitle_lines":
-        if value not in (1, 2, 3):
-            raise ServiceError("invalid_settings", "Максимум строк: 1, 2 или 3")
+        if value not in (1, 2, 3, 4, 5, 6):
+            raise ServiceError("invalid_settings", "Максимум строк: 1, 2, 3, 4, 5 или 6")
         return value
+    if key in ("subtitle_sys_color", "subtitle_mic_color", "subtitle_background"):
+        if not isinstance(value, str) or re.fullmatch(r"#[0-9A-Fa-f]{6}", value) is None:
+            raise ServiceError("invalid_settings", f"{key} должен быть цветом #RRGGBB")
+        return value
+    if key in ("subtitle_collapse_s", "subtitle_autohide_s"):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ServiceError("invalid_settings", f"{key} должен быть числом")
+        number = float(value)
+        if number != int(number) or not 1 <= int(number) <= 30:
+            raise ServiceError("invalid_settings", f"{key} должен быть целым от 1 до 30")
+        return int(number)
     if key == "subtitle_width":
         number = _number(key, value, 30, 80)
         if number != int(number):

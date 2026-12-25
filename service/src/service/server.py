@@ -10,6 +10,7 @@ import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 from websockets.asyncio.server import ServerConnection, serve
@@ -88,12 +89,23 @@ def _pending(phrase: Phrase, closed: float) -> Pending:
     return Pending(phrase.start, phrase.end, closed, samples=phrase.samples)
 
 
-def _debug_wav():
+def channel_from_path(path: str) -> str:
+    query = parse_qs(urlparse(path).query)
+    values = query.get("source", [])
+    if values and values[0] == "mic":
+        return "mic"
+    return "sys"
+
+
+def _debug_wav(source: str = "sys"):
     """AUDIOSUB_DEBUG_WAV — путь WAV. Нет переменной, ничего не пишем."""
 
     path = os.environ.get("AUDIOSUB_DEBUG_WAV")
     if not path:
         return None
+    if source == "mic":
+        root, ext = os.path.splitext(path)
+        path = f"{root}-mic{ext}"
     import wave
 
     handle = wave.open(path, "wb")
@@ -152,6 +164,7 @@ async def run(
             )
             defer = current["pause_on_silence"]
             file_format = current["format"]
+        source = channel_from_path(connection.request.path if connection.request else "/")
         await _serve_connection(
             connection,
             segmenter,
@@ -164,6 +177,7 @@ async def run(
             settings=settings,
             pause_ms=pause_ms,
             partial_interval_ms=partial_ms,
+            source=source,
         )
 
     def authorize(connection: ServerConnection, request: Request) -> Response | None:
@@ -243,21 +257,26 @@ async def _serve_connection(
     settings=None,
     pause_ms: int = PAUSE_MS,
     partial_interval_ms: int = PARTIAL_INTERVAL_MS,
+    source: str = "sys",
 ) -> None:
     # None — конец потока: отправитель дорабатывает очередь и выходит.
     phrases: asyncio.Queue[Pending | None] = asyncio.Queue(maxsize=MAX_QUEUED_PHRASES)
     session_id = None
     if journal is not None:
-        session_id = await asyncio.to_thread(
-            lambda: journal.begin_session(defer=defer, file_format=file_format)
-        )
+        def open_session() -> str:
+            live = journal.live_session_id()
+            if live is not None:
+                return journal.attach_session(live)
+            return journal.begin_session(defer=defer, file_format=file_format)
+
+        session_id = await asyncio.to_thread(open_session)
     sender = asyncio.create_task(
         _send_transcripts(
-            connection, phrases, recognize, journal, session_id, timed, max_samples, settings
+            connection, phrases, recognize, journal, session_id, timed, max_samples, settings, source
         )
     )
     # Только замер: сырой PCM сессии, чтобы финал сверить с полным recognize.
-    debug_wav = _debug_wav()
+    debug_wav = _debug_wav(source)
     split_task: asyncio.Task[None] | None = None
     partial_task: asyncio.Task[None] | None = None
     # Финал увеличивает эпоху: гипотеза, посчитанная по уже закрытой фразе, в сокет не попадает.
@@ -516,6 +535,7 @@ async def _send_transcripts(
     timed: TimedRecognize | None,
     max_samples: int,
     settings=None,
+    source: str = "sys",
 ) -> None:
     next_id = 1
     draft_shown = False
@@ -591,13 +611,20 @@ async def _send_transcripts(
                 if persist:
                     latency_ms = max(0, int(round((time.monotonic() - part.closed) * 1000)))
                     await asyncio.to_thread(
-                        journal.append_phrase, session_id, clock, file_end, text, latency_ms
+                        journal.append_phrase,
+                        session_id,
+                        clock,
+                        file_end,
+                        text,
+                        latency_ms,
+                        source=source,
                     )
                 payload = {
                     "id": next_id,
                     "start": round(clock, 3),
                     "end": round(file_end, 3),
                     "text": text,
+                    "source": source,
                 }
                 if part.partial:
                     payload["partial"] = True
@@ -623,6 +650,7 @@ async def _send_transcripts(
                     "end": round(part.end, 3),
                     "text": "",
                     "partial": True,
+                    "source": source,
                 }
                 try:
                     await connection.send(json.dumps(payload, ensure_ascii=False))

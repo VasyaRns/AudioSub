@@ -5,6 +5,7 @@ import AppKit
 @MainActor
 final class RecordingCoordinator {
     let capture: ScreenCaptureAudioSource
+    let microphone: MicrophoneAudioSource
     let process: ServiceProcessManager
     let settings: AppSettings
     private unowned let model: CaptureModel
@@ -21,9 +22,17 @@ final class RecordingCoordinator {
     private var buildWatch: Task<Void, Never>?
     /// Уже запущенный хвост `stopLive`. Ставится до первого `await`, «Выход» в `.stopping` ждёт её и не стартует вторую.
     private var tailFlush: Task<Void, Never>?
+    private var liveEndpoint: ServiceEndpoint?
 
-    init(capture: ScreenCaptureAudioSource, process: ServiceProcessManager, settings: AppSettings, model: CaptureModel) {
+    init(
+        capture: ScreenCaptureAudioSource,
+        microphone: MicrophoneAudioSource = MicrophoneAudioSource(),
+        process: ServiceProcessManager,
+        settings: AppSettings,
+        model: CaptureModel
+    ) {
         self.capture = capture
+        self.microphone = microphone
         self.process = process
         self.settings = settings
         self.model = model
@@ -90,7 +99,11 @@ final class RecordingCoordinator {
             if let liveFailure = model.recordingSnapshot().liveFailure {
                 throw ServiceFailure(message: liveFailure)
             }
+            model.microphoneProblem = nil
+            model.overlay.notice = nil
+            model.overlay.begin(session: model.connection)
             model.overlay.show()
+            await startMicrophoneIfNeeded(id: model.connection)
             model.stepRecording(.becameLive)
         } catch {
             await stopLive(graceful: false)
@@ -163,6 +176,9 @@ final class RecordingCoordinator {
         model.relay.attach(nil)
         model.socket?.close()
         model.socket = nil
+        model.micRelay.attach(nil)
+        model.micSocket?.close()
+        model.micSocket = nil
         process.stop()
         // 1, 2, 4 с: если сервис падает сразу при старте, он не крутится в цикле на полной скорости.
         // Отмена сна не обрывает этот перезапуск: чужой колбэк отсекает номер `connection` ниже.
@@ -176,6 +192,8 @@ final class RecordingCoordinator {
         guard id == model.connection else { return }
         do {
             try await connectService(model.serviceLocation(), id: id)
+            await startMicrophoneIfNeeded(id: id)
+            model.overlay.begin(session: id)
             model.stepRecording(.becameLive)
         } catch {
             guard id == model.connection else { return }
@@ -206,9 +224,11 @@ final class RecordingCoordinator {
             modelStatus: model.modelStatus,
             offline: settings.value.offline)
         guard id == model.connection else { throw CancellationError() }
+        liveEndpoint = endpoint
         let socket = try SubtitleSocket(
             port: endpoint.wsPort,
             token: endpoint.token,
+            source: .sys,
             onSubtitle: { [weak self] subtitle in
                 self?.model.received(subtitle)
             },
@@ -221,6 +241,69 @@ final class RecordingCoordinator {
         model.socket = socket
         model.relay.attach(socket)
         socket.connect()
+    }
+
+    /// Микрофон не валит системный захват: отказ пишется в модель, sys продолжает.
+    private func startMicrophoneIfNeeded(id: Int) async {
+        await stopMicrophone()
+        guard settings.value.microphoneEnabled else { return }
+        guard MicrophonePermission.shouldRequest(
+            showingCaptions: false,
+            startingRecord: true,
+            microphoneEnabled: true)
+        else { return }
+        guard let endpoint = liveEndpoint ?? model.endpoint else { return }
+        do {
+            let socket = try SubtitleSocket(
+                port: endpoint.wsPort,
+                token: endpoint.token,
+                source: .mic,
+                onSubtitle: { [weak self] subtitle in
+                    self?.model.received(subtitle)
+                },
+                onDrop: { _ in },
+                onFailure: { [weak self] message in
+                    self?.noteMicrophoneFailed(message, connection: id)
+                })
+            let relay = model.micRelay
+            try await microphone.startStreaming(
+                onChunk: { @Sendable [relay] data in relay.push(data) },
+                onStop: { @Sendable [weak self] error in
+                    let message = error.localizedDescription
+                    Task { @MainActor in
+                        self?.noteMicrophoneFailed(message, connection: id)
+                    }
+                })
+            guard id == model.connection else {
+                await microphone.stopStreaming()
+                socket.close()
+                return
+            }
+            model.micSocket = socket
+            model.micRelay.attach(socket)
+            socket.connect()
+            model.microphoneProblem = nil
+            model.overlay.notice = nil
+        } catch {
+            model.microphoneProblem = error.localizedDescription
+            model.overlay.notice = error.localizedDescription
+        }
+    }
+
+    private func stopMicrophone() async {
+        model.micRelay.attach(nil)
+        await microphone.stopStreaming()
+        model.micSocket?.close()
+        model.micSocket = nil
+    }
+
+    private func noteMicrophoneFailed(_ message: String, connection id: Int) {
+        guard id == model.connection else { return }
+        model.microphoneProblem = message
+        model.overlay.notice = message
+        model.micRelay.attach(nil)
+        model.micSocket?.close()
+        model.micSocket = nil
     }
 
     /// Фаза меняется на `.stopping` до первого `await`, поэтому второй сбой или «Стоп» не запустят остановку повторно.
@@ -275,8 +358,10 @@ final class RecordingCoordinator {
         model.relay.attach(nil)
         let flush = Task { @MainActor in
             await self.capture.stopStreaming()
+            await self.microphone.stopStreaming()
             if graceful {
                 await self.model.socket?.finish()
+                await self.model.micSocket?.finish()
             }
         }
         tailFlush = flush
@@ -286,7 +371,12 @@ final class RecordingCoordinator {
         }
         model.socket?.close()
         model.socket = nil
+        model.micRelay.attach(nil)
+        model.micSocket?.close()
+        model.micSocket = nil
         model.overlay.hide()
+        model.overlay.notice = nil
+        model.microphoneProblem = nil
         model.recordingStarted = nil
         model.liveLine = ""
         model.livePartial = ""

@@ -32,9 +32,9 @@ from service.library.text import (
     _session_name,
     _srt_block,
     _word_count,
-    phrase_lines,
+    phrase_records,
     session_start,
-    srt_cues,
+    srt_records,
 )
 
 _SCHEMA = """
@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS phrases (
     ts TEXT NOT NULL,
     text TEXT NOT NULL,
     latency_ms INTEGER,
+    source TEXT NOT NULL DEFAULT 'sys',
     PRIMARY KEY (session_id, n)
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS phrases_fts USING fts5(
@@ -108,7 +109,7 @@ class Journal:
         self.last_audio = 0.0
         self._lock = threading.Lock()
         self._active: dict[str, int] = {}
-        self._deferred: dict[str, tuple[datetime, str]] = {}
+        self._deferred: dict[str, tuple[datetime, str, int]] = {}
         self._paths: dict[str, Path] = {}
         self._settings = None
         self._next_folder: Path | None = None
@@ -171,12 +172,47 @@ class Journal:
 
         def run(connection: sqlite3.Connection) -> str:
             if defer:
-                self._deferred[session_id] = (moment, chosen)
+                self._hold_deferred(session_id, moment, chosen)
                 return session_id
             self._materialize(connection, session_id, moment, chosen)
             return session_id
 
         return self._with(run)
+
+    def live_session_id(self) -> str | None:
+        """Одна живая сессия записи. Два ключа сразу — уже не одна запись."""
+
+        def run(_connection: sqlite3.Connection) -> str | None:
+            ids = set(self._active) | set(self._deferred)
+            if len(ids) == 1:
+                return next(iter(ids))
+            return None
+
+        return self._with(run)
+
+    def attach_session(self, session_id: str) -> str:
+        """Второй сокет той же записи. Отложенную сессию не материализует."""
+
+        def run(_connection: sqlite3.Connection) -> str:
+            deferred = self._deferred.get(session_id)
+            if deferred is not None:
+                moment, chosen, holders = deferred
+                self._deferred[session_id] = (moment, chosen, holders + 1)
+                return session_id
+            holders = self._active.get(session_id, 0)
+            if holders > 0:
+                self._active[session_id] = holders + 1
+                return session_id
+            raise ServiceError("not_found", "Нет такой сессии")
+
+        return self._with(run)
+
+    def _hold_deferred(self, session_id: str, moment: datetime, file_format: str) -> None:
+        current = self._deferred.get(session_id)
+        if current is None:
+            self._deferred[session_id] = (moment, file_format, 1)
+            return
+        self._deferred[session_id] = (current[0], current[1], current[2] + 1)
 
     def _materialize(
         self,
@@ -210,15 +246,21 @@ class Journal:
         end_s: float,
         text: str,
         latency_ms: int,
+        source: str = "sys",
     ) -> None:
         body = " ".join(text.split())
         if not body:
             return
+        channel = "mic" if source == "mic" else "sys"
+        marked = f"{{mic}} {body}" if channel == "mic" else body
 
         def run(connection: sqlite3.Connection) -> None:
             deferred = self._deferred.pop(session_id, None)
             if deferred is not None:
                 self._materialize(connection, session_id, deferred[0], deferred[1])
+                holders = deferred[2]
+                if holders > 1:
+                    self._active[session_id] = self._active.get(session_id, 0) + holders - 1
             row = connection.execute(
                 "SELECT started_at, phrases, words FROM sessions WHERE id = ?",
                 (session_id,),
@@ -230,13 +272,13 @@ class Journal:
             path = self._path(session_id)
             n = int(row[1]) + 1
             if path.suffix == ".srt":
-                _append_text(path, _srt_block(n, start_s, end_s, body))
+                _append_text(path, _srt_block(n, start_s, end_s, marked))
             else:
-                _append_text(path, f"[{shown.strftime('%H:%M:%S')}] {body}\n")
+                _append_text(path, f"[{shown.strftime('%H:%M:%S')}] {marked}\n")
             connection.execute(
                 """
-                INSERT INTO phrases(session_id, n, start_ms, end_ms, ts, text, latency_ms)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO phrases(session_id, n, start_ms, end_ms, ts, text, latency_ms, source)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session_id,
@@ -246,6 +288,7 @@ class Journal:
                     shown.isoformat(timespec="seconds"),
                     body,
                     int(latency_ms),
+                    channel,
                 ),
             )
             now = datetime.now().replace(microsecond=0)
@@ -269,7 +312,12 @@ class Journal:
 
     def end_session(self, session_id: str) -> None:
         def run(connection: sqlite3.Connection) -> None:
-            if session_id in self._deferred:
+            deferred = self._deferred.get(session_id)
+            if deferred is not None:
+                moment, chosen, holders = deferred
+                if holders > 1:
+                    self._deferred[session_id] = (moment, chosen, holders - 1)
+                    return
                 self._deferred.pop(session_id, None)
                 self._take_next_folder()
                 return
@@ -617,14 +665,16 @@ class Journal:
         if started is None:
             return
         if path.suffix == ".srt":
-            parsed = srt_cues(text, started)
+            parsed = srt_records(text, started)
         else:
-            parsed = [(moment, moment, body) for moment, body in phrase_lines(text, started)]
+            parsed = [
+                (moment, moment, body, source) for moment, body, source in phrase_records(text, started)
+            ]
         connection.execute("DELETE FROM phrases WHERE session_id = ?", (session_id,))
         connection.executemany(
             """
-            INSERT INTO phrases(session_id, n, start_ms, end_ms, ts, text, latency_ms)
-            VALUES (?, ?, ?, ?, ?, ?, NULL)
+            INSERT INTO phrases(session_id, n, start_ms, end_ms, ts, text, latency_ms, source)
+            VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
             """,
             (
                 (
@@ -634,8 +684,9 @@ class Journal:
                     int((end - started).total_seconds() * 1000),
                     start.isoformat(timespec="seconds"),
                     body,
+                    source,
                 )
-                for n, (start, end, body) in enumerate(parsed, start=1)
+                for n, (start, end, body, source) in enumerate(parsed, start=1)
             ),
         )
         if parsed:
@@ -664,7 +715,7 @@ class Journal:
                 ended_at,
                 duration,
                 len(parsed),
-                sum(_word_count(body) for _, _, body in parsed),
+                sum(_word_count(body) for _, _, body, _source in parsed),
             ),
         )
         _remember(connection, path, session_id)
@@ -675,6 +726,9 @@ def _ensure(connection: sqlite3.Connection) -> None:
         connection.executescript(_SCHEMA)
     except sqlite3.OperationalError as error:
         raise ServiceError("fts_unavailable", "В этой сборке SQLite нет FTS5") from error
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(phrases)")}
+    if "source" not in columns:
+        connection.execute("ALTER TABLE phrases ADD COLUMN source TEXT NOT NULL DEFAULT 'sys'")
 
 
 def _remember(connection: sqlite3.Connection, path: Path, session_id: str) -> None:

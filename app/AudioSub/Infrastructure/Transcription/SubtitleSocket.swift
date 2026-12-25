@@ -8,9 +8,19 @@ struct Subtitle: Decodable, Equatable {
     var text: String
     /// Промежуточная гипотеза ещё открытой фразы. В файле её нет, финал приходит с тем же `id` без флага.
     var partial: Bool
+    var source: CaptionSource
 
     enum CodingKeys: String, CodingKey {
-        case id, start, end, text, partial
+        case id, start, end, text, partial, source
+    }
+
+    init(id: Int, start: Double, end: Double, text: String, partial: Bool, source: CaptionSource) {
+        self.id = id
+        self.start = start
+        self.end = end
+        self.text = text
+        self.partial = partial
+        self.source = source
     }
 
     init(from decoder: Decoder) throws {
@@ -20,6 +30,8 @@ struct Subtitle: Decodable, Equatable {
         end = try container.decode(Double.self, forKey: .end)
         text = try container.decode(String.self, forKey: .text)
         partial = try container.decodeIfPresent(Bool.self, forKey: .partial) ?? false
+        let raw = try container.decodeIfPresent(String.self, forKey: .source)
+        source = raw == "mic" ? .mic : .sys
     }
 }
 
@@ -68,11 +80,15 @@ final class SubtitleSocket: Sendable {
     init(
         port: Int,
         token: String,
+        source: CaptionSource,
         onSubtitle: @escaping @MainActor (Subtitle) -> Void,
         onDrop: @escaping @MainActor (TimeInterval) -> Void,
         onFailure: @escaping @MainActor (String) -> Void
     ) throws {
-        guard let url = URL(string: "ws://127.0.0.1:\(port)") else {
+        let urlText = source == .mic
+            ? "ws://127.0.0.1:\(port)?source=mic"
+            : "ws://127.0.0.1:\(port)"
+        guard let url = URL(string: urlText) else {
             throw ServiceFailure(message: "Некорректный порт сокета: \(port)")
         }
         let session = URLSession(configuration: .ephemeral)

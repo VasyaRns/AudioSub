@@ -43,24 +43,38 @@ def session_start(file_name: str) -> datetime | None:
     return started
 
 
-def phrase_lines(text: str, started: datetime) -> list[tuple[datetime, str]]:
-    """Строки `[HH:MM:SS] текст`. Откат больше 12 часов — следующие сутки."""
+def split_source(body: str) -> tuple[str, str]:
+    if body.startswith("{mic} "):
+        return "mic", body[6:]
+    if body == "{mic}":
+        return "mic", ""
+    return "sys", body
+
+
+def phrase_records(text: str, started: datetime) -> list[tuple[datetime, str, str]]:
+    """Строки `[HH:MM:SS] текст` вместе с каналом. `{mic}` снимается с текста."""
 
     day = started.replace(hour=0, minute=0, second=0, microsecond=0)
     previous = started - timedelta(seconds=60)
-    result: list[tuple[datetime, str]] = []
+    result: list[tuple[datetime, str, str]] = []
     for raw in text.splitlines():
-        parsed = _parse_phrase(raw)
+        parsed = _parse_phrase_record(raw)
         if parsed is None:
             continue
-        seconds, body = parsed
+        seconds, body, source = parsed
         moment = day + timedelta(seconds=seconds)
         while (previous - moment).total_seconds() > 12 * 3600:
             day += timedelta(days=1)
             moment = day + timedelta(seconds=seconds)
         previous = max(previous, moment)
-        result.append((moment, body))
+        result.append((moment, body, source))
     return result
+
+
+def phrase_lines(text: str, started: datetime) -> list[tuple[datetime, str]]:
+    """Строки `[HH:MM:SS] текст`. Откат больше 12 часов — следующие сутки."""
+
+    return [(moment, body) for moment, body, _source in phrase_records(text, started)]
 
 
 _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
@@ -102,8 +116,8 @@ def _srt_block(n: int, start_s: float, end_s: float, body: str) -> str:
     return f"{n}\n{_srt_stamp(start_s)} --> {_srt_stamp(end_s)}\n{body}\n\n"
 
 
-def srt_cues(text: str, started: datetime) -> list[tuple[datetime, datetime, str]]:
-    result: list[tuple[datetime, datetime, str]] = []
+def srt_records(text: str, started: datetime) -> list[tuple[datetime, datetime, str, str]]:
+    result: list[tuple[datetime, datetime, str, str]] = []
     for block in re.split(r"\n\s*\n", text.strip()):
         lines = [line.strip("\ufeff").strip() for line in block.splitlines() if line.strip()]
         if not lines:
@@ -117,9 +131,14 @@ def srt_cues(text: str, started: datetime) -> list[tuple[datetime, datetime, str
         start = started + _srt_offset(match, 1)
         end = started + _srt_offset(match, 5)
         body = " ".join(lines[time_at + 1 :]).strip()
+        source, body = split_source(body)
         if body:
-            result.append((start, end, body))
+            result.append((start, end, body, source))
     return result
+
+
+def srt_cues(text: str, started: datetime) -> list[tuple[datetime, datetime, str]]:
+    return [(start, end, body) for start, end, body, _source in srt_records(text, started)]
 
 
 def _srt_offset(match: re.Match[str], group: int) -> timedelta:
@@ -153,7 +172,20 @@ def _parse_phrase(line: str) -> tuple[int, str] | None:
     body = line[11:].strip()
     if not body:
         return None
+    _source, body = split_source(body)
+    if not body:
+        return None
     return hours * 3600 + minutes * 60 + seconds, body
+
+
+def _parse_phrase_record(line: str) -> tuple[int, str, str] | None:
+    parsed = _parse_phrase(line)
+    if parsed is None:
+        return None
+    seconds, body = parsed
+    raw = line[11:].strip()
+    source, _text = split_source(raw)
+    return seconds, body, source
 
 
 def _word_count(text: str) -> int:

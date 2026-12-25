@@ -26,6 +26,9 @@ final class CaptureModel: ObservableObject {
     let overlay = LiveOverlay()
     var socket: SubtitleSocket?
     let relay = AudioRelay()
+    var micSocket: SubtitleSocket?
+    let micRelay = AudioRelay()
+    @Published var microphoneProblem: String?
     /// Номер текущего подключения к сервису. Колбэки старого сервиса после перезапуска или остановки сравнивают его и молчат.
     var connection = 0
     /// Время перезапусков за последнюю минуту.
@@ -40,6 +43,10 @@ final class CaptureModel: ObservableObject {
     @Published private(set) var lastSession: ServiceSession?
     /// Панель просит открыть окно на этом разделе. Окно применяет значение и сбрасывает его.
     @Published var requestedSection: String?
+    /// Команда «Найти» открывает историю и ставит фокус в поиск.
+    @Published var searchFocusTick = 0
+    /// Читалка истории кладёт сюда копирование текущей записи.
+    var historyCopyHandler: (() -> Void)?
     /// HTTP живого сервиса. Процесс не гасится между сессиями: дашборд ходит сюда и в простое.
     @Published var endpoint: ServiceEndpoint?
     @Published private(set) var serviceProblem: String?
@@ -139,6 +146,9 @@ final class CaptureModel: ObservableObject {
         }
         settings.endpoint = { [weak self] in self?.endpoint }
         settings.onChange = { [weak self] in self?.applyOverlay() }
+        overlay.onVisibilityChange = { [weak self] _ in
+            self?.objectWillChange.send()
+        }
         settings.onOfflineSaved = { [weak self] in self?.restartServiceIfIdle() }
         settings.loadFromDisk()
         StatusBarQuitMenu.shared.watch(self)
@@ -204,12 +214,12 @@ final class CaptureModel: ObservableObject {
     }
 
     func received(_ subtitle: Subtitle) {
+        overlay.apply(subtitle, session: connection)
         if subtitle.partial {
             livePartial = subtitle.text
             if !subtitle.text.isEmpty {
                 liveLine = subtitle.text
             }
-            overlay.showPartial(subtitle.text)
             return
         }
         livePartial = ""
@@ -217,7 +227,6 @@ final class CaptureModel: ObservableObject {
             liveLine = subtitle.text
             savedPhraseTick += 1
         }
-        overlay.append(subtitle.text)
     }
 
     /// Первая запись списка — самая новая: сервис сортирует по `started_at DESC`.
@@ -502,6 +511,9 @@ struct AudioSubApp: App {
             PanelView(model: root.model, settings: root.settings)
         }
         .menuBarExtraStyle(.window)
+        .commands {
+            AudioSubCommands(model: root.model)
+        }
 
         Window("Субтитры", id: MainWindow.windowID) {
             MainWindow(model: root.model, settings: root.settings)
@@ -518,315 +530,3 @@ struct AudioSubApp: App {
         }
     }
 }
-
-private struct PanelView: View {
-    @ObservedObject var model: CaptureModel
-    @ObservedObject var settings: AppSettings
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            header
-            recordButton
-            meter
-            card
-            modelRow
-            Rectangle()
-                .fill(ColorToken.border)
-                .frame(height: 1)
-            actions
-            if let hotkey = settings.value.hotkey?.title {
-                Text("\(hotkey) — старт и остановка с клавиатуры")
-                    .font(.system(size: 11))
-                    .foregroundStyle(ColorToken.tertiary)
-            }
-        }
-        .padding(17)
-        .frame(width: 320, alignment: .leading)
-        .background(ColorToken.card)
-        .overlay {
-            RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(ColorToken.border, lineWidth: 1)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .tint(ColorToken.accent)
-        .preferredColorScheme(.dark)
-        .onAppear {
-            Task {
-                if !model.isBusy {
-                    await model.refresh()
-                }
-                await model.refreshLastSession()
-            }
-        }
-        .onChange(of: model.isRecording) { _, recording in
-            guard !recording else { return }
-            Task { await model.refreshLastSession() }
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(model.isRecording ? ColorToken.stop : ColorToken.tertiary)
-                .frame(width: 9, height: 9)
-            Text(model.isRecording ? "Идёт запись" : "Остановлено")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(ColorToken.text)
-            Spacer(minLength: 8)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                Text(clock(context.date))
-                    .font(.system(size: 12.5, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(ColorToken.secondary)
-            }
-        }
-        .frame(height: 18)
-    }
-
-    private var recordButton: some View {
-        Button {
-            Task {
-                if model.canStop {
-                    await model.recording.stop()
-                } else {
-                    await model.recording.start()
-                }
-            }
-        } label: {
-            Text(model.isRecording ? "Остановить запись" : "Начать запись")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .contentShape(Rectangle())
-                .background(model.isRecording ? ColorToken.stop : ColorToken.accent, in: RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(PressableButtonStyle())
-        .disabled(model.phase == .stopping || (model.isBusy && !model.canStop))
-    }
-
-    private var meter: some View {
-        HStack(alignment: .center, spacing: 3) {
-            ForEach(Array(model.meter.enumerated()), id: \.offset) { _, value in
-                Capsule()
-                    .fill(model.isRecording ? ColorToken.accent : Self.meterIdle)
-                    .frame(width: 3, height: model.isRecording ? max(3, value * 28) : 3)
-            }
-        }
-        .frame(height: 28)
-        .frame(maxWidth: .infinity)
-    }
-
-    private var card: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(cardTitle)
-                .font(.system(size: 11))
-                .foregroundStyle(ColorToken.tertiary)
-            Text(cardBody)
-                .font(.system(size: 13))
-                .foregroundStyle(ColorToken.text)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-            if model.isRecording, model.droppedSeconds >= 0.05 {
-                Text("Пропущено \(formatDropped(model.droppedSeconds)) с звука: распознавание не успевает")
-                    .font(.system(size: 11))
-                    .foregroundStyle(ColorToken.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if case .failed(_, true) = model.phase, !model.isRecording {
-                Button {
-                    model.openSettings()
-                } label: {
-                    Text("Открыть настройки")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(ColorToken.accent)
-                        .frame(minHeight: 28, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressableButtonStyle())
-            }
-            if case .installing(let progress) = model.phase {
-                ProgressView(value: progress.fraction)
-                    .progressViewStyle(.linear)
-                    .tint(ColorToken.accent)
-                if !progress.detail.isEmpty {
-                    Text(progress.detail)
-                        .font(.system(size: 11))
-                        .foregroundStyle(ColorToken.tertiary)
-                        .lineLimit(1)
-                }
-            }
-            if model.offersInstall || model.isInstalling {
-                Button {
-                    Task { await model.install() }
-                } label: {
-                    Text("Установить")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(ColorToken.accent)
-                        .frame(minHeight: 28, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressableButtonStyle())
-                .disabled(model.isInstalling)
-                .opacity(model.isInstalling ? 0.45 : 1)
-            }
-        }
-        .padding([.horizontal, .top], 12)
-        .padding(.bottom, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private var modelRow: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            HStack(spacing: 8) {
-                Text("Модель")
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(ColorToken.secondary)
-                Spacer(minLength: 8)
-                modelMenu
-            }
-            if model.isRecording {
-                Text("Запись идёт: модель сменится после остановки")
-                    .font(.system(size: 11))
-                    .foregroundStyle(ColorToken.tertiary)
-                    .multilineTextAlignment(.trailing)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var modelMenu: some View {
-        if model.models.isEmpty {
-            modelMenuLabel("Нет модели")
-        } else {
-            Menu {
-                ForEach(model.models) { item in
-                    Button(item.displayName) {
-                        Task { await model.activate(item.id) }
-                    }
-                }
-            } label: {
-                modelMenuLabel(selectedModelName)
-            }
-            // `.borderlessButton` отдаёт метку AppKit: тот рисует только текст и иконку, без фона и в своём порядке.
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize(horizontal: false, vertical: true)
-            .allowsHitTesting(!model.isBusy)
-            .opacity(model.isBusy && !model.isRecording ? 0.45 : 1)
-        }
-    }
-
-    private func modelMenuLabel(_ title: String) -> some View {
-        HStack(spacing: 11) {
-            Text(title)
-                .font(.system(size: 13.5))
-                .foregroundStyle(ColorToken.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Image(systemName: "chevron.down")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(ColorToken.secondary)
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 11)
-        .frame(height: 30)
-        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private var actions: some View {
-        HStack(spacing: 8) {
-            Button {
-                open(AppSection.dashboard)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "square.grid.2x2")
-                        .font(.system(size: 15, weight: .medium))
-                    Text("Открыть окно")
-                }
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(ColorToken.text)
-                .frame(maxWidth: .infinity, minHeight: 34)
-                .contentShape(Rectangle())
-                .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
-            }
-            .buttonStyle(PressableButtonStyle())
-            iconButton("folder", label: "Открыть папку") {
-                model.openFolder()
-            }
-            iconButton("slider.horizontal.3", label: "Настройки") {
-                open(AppSection.settings)
-            }
-        }
-    }
-
-    private func iconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(ColorToken.text)
-                .frame(width: 34, height: 34)
-                .contentShape(Rectangle())
-                .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(PressableButtonStyle())
-        .accessibilityLabel(label)
-    }
-
-    private func open(_ section: AppSection) {
-        model.requestedSection = section.rawValue
-        // Окно одно: закрытое openWindow создаёт заново, открытое — выводит вперёд.
-        // Процесс не завершается: см. applicationShouldTerminateAfterLastWindowClosed.
-        openWindow(id: MainWindow.windowID)
-        // У меню-бар приложения нет Dock-иконки: без активации окно откроется под чужими.
-        NSApp.activate()
-    }
-
-    private var selectedModelName: String {
-        if let item = model.models.first(where: { $0.id == model.selectedID }) {
-            return item.displayName
-        }
-        if model.selectedID.isEmpty { return "Нет модели" }
-        return ModelInfo.title(id: model.selectedID)
-    }
-
-    private var cardTitle: String {
-        if model.isRecording { return "Сейчас" }
-        if case .failed = model.phase { return "Ошибка" }
-        if model.isInstalling { return "Установка" }
-        return "Последняя сессия"
-    }
-
-    private var cardBody: String {
-        if model.isRecording {
-            return model.liveLine.isEmpty ? "Слушаю…" : model.liveLine
-        }
-        if case .failed(let message, _) = model.phase {
-            return message
-        }
-        if case .installing(let progress) = model.phase {
-            return progress.title
-        }
-        guard let session = model.lastSession else { return "Записей пока нет" }
-        let time = HistoryFormat.clock(session.startedAt, seconds: false)
-        let duration = HistoryFormat.duration(session.durationS)
-        let words = HistoryFormat.wordCount(session.words)
-        return "\(time) · \(duration) · \(words)"
-    }
-
-    private static let meterIdle = Color(red: 0x4A / 255, green: 0x4A / 255, blue: 0x52 / 255)
-
-    private func formatDropped(_ seconds: TimeInterval) -> String {
-        String(format: "%.1f", seconds).replacingOccurrences(of: ".", with: ",")
-    }
-
-    private func clock(_ now: Date) -> String {
-        guard model.isRecording, let started = model.recordingStarted else { return "—" }
-        let total = max(0, Int(now.timeIntervalSince(started)))
-        return String(format: "%02d:%02d:%02d", total / 3600, (total / 60) % 60, total % 60)
-    }
-}
-

@@ -30,6 +30,8 @@
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>AudioSub слушает микрофон, чтобы показывать ваши реплики рядом с субтитрами системного звука.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>AudioSub слушает системный звук, чтобы показывать живые субтитры и сохранять расшифровку.</string>
 </dict>

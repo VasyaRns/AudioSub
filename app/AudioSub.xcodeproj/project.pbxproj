@@ -43,6 +43,25 @@
 		A10000000000000000000097 /* TranscriptEdits.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000096 /* TranscriptEdits.swift */; };
 		A10000000000000000000099 /* ModelLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000098 /* ModelLibrary.swift */; };
 		A1000000000000000000009B /* LiveOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000009A /* LiveOverlay.swift */; };
+		A1000000000000000000009D /* Chip.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000009C /* Chip.swift */; };
+		A1000000000000000000009F /* MeterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000009E /* MeterView.swift */; };
+		A100000000000000000000A6 /* PanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000A5 /* PanelView.swift */; };
+		A100000000000000000000A8 /* AudioSubCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000A7 /* AudioSubCommands.swift */; };
+		A100000000000000000000B1 /* CaptionDecodeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000B0 /* CaptionDecodeTests.swift */; };
+		A100000000000000000000B3 /* CaptionEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000B2 /* CaptionEvent.swift */; };
+		A100000000000000000000B5 /* CaptionReducer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000B4 /* CaptionReducer.swift */; };
+		A100000000000000000000B7 /* CaptionReducerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000B6 /* CaptionReducerTests.swift */; };
+		A100000000000000000000B9 /* CaptionTiming.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000B8 /* CaptionTiming.swift */; };
+		A100000000000000000000BB /* CaptionClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000BA /* CaptionClock.swift */; };
+		A100000000000000000000BD /* CaptionRegions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000BC /* CaptionRegions.swift */; };
+		A100000000000000000000BF /* CaptionRegionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000BE /* CaptionRegionsTests.swift */; };
+		A100000000000000000000C1 /* CaptionLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000C0 /* CaptionLayout.swift */; };
+		A100000000000000000000C3 /* CaptionLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000C2 /* CaptionLayoutTests.swift */; };
+		A100000000000000000000C5 /* CaptionMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000C4 /* CaptionMotion.swift */; };
+		A100000000000000000000C7 /* CaptionMotionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000C6 /* CaptionMotionTests.swift */; };
+		A100000000000000000000C9 /* MicrophoneAudioSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000C8 /* MicrophoneAudioSource.swift */; };
+		A100000000000000000000CB /* MicrophonePermissionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000CA /* MicrophonePermissionTests.swift */; };
+		A100000000000000000000CD /* CaptionReplayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000CC /* CaptionReplayTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -85,6 +104,25 @@
 		A10000000000000000000096 /* TranscriptEdits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptEdits.swift; sourceTree = "<group>"; };
 		A10000000000000000000098 /* ModelLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelLibrary.swift; sourceTree = "<group>"; };
 		A1000000000000000000009A /* LiveOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveOverlay.swift; sourceTree = "<group>"; };
+		A1000000000000000000009C /* Chip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Chip.swift; sourceTree = "<group>"; };
+		A1000000000000000000009E /* MeterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeterView.swift; sourceTree = "<group>"; };
+		A100000000000000000000A5 /* PanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelView.swift; sourceTree = "<group>"; };
+		A100000000000000000000A7 /* AudioSubCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSubCommands.swift; sourceTree = "<group>"; };
+		A100000000000000000000B0 /* CaptionDecodeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionDecodeTests.swift; sourceTree = "<group>"; };
+		A100000000000000000000B2 /* CaptionEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionEvent.swift; sourceTree = "<group>"; };
+		A100000000000000000000B4 /* CaptionReducer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionReducer.swift; sourceTree = "<group>"; };
+		A100000000000000000000B6 /* CaptionReducerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionReducerTests.swift; sourceTree = "<group>"; };
+		A100000000000000000000B8 /* CaptionTiming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionTiming.swift; sourceTree = "<group>"; };
+		A100000000000000000000BA /* CaptionClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionClock.swift; sourceTree = "<group>"; };
+		A100000000000000000000BC /* CaptionRegions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionRegions.swift; sourceTree = "<group>"; };
+		A100000000000000000000BE /* CaptionRegionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionRegionsTests.swift; sourceTree = "<group>"; };
+		A100000000000000000000C0 /* CaptionLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionLayout.swift; sourceTree = "<group>"; };
+		A100000000000000000000C2 /* CaptionLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionLayoutTests.swift; sourceTree = "<group>"; };
+		A100000000000000000000C4 /* CaptionMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionMotion.swift; sourceTree = "<group>"; };
+		A100000000000000000000C6 /* CaptionMotionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionMotionTests.swift; sourceTree = "<group>"; };
+		A100000000000000000000C8 /* MicrophoneAudioSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophoneAudioSource.swift; sourceTree = "<group>"; };
+		A100000000000000000000CA /* MicrophonePermissionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophonePermissionTests.swift; sourceTree = "<group>"; };
+		A100000000000000000000CC /* CaptionReplayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionReplayTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000062 /* AudioSubTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AudioSubTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -141,6 +179,8 @@
 		A1000000000000000000008B /* DesignSystem */ = {
 			isa = PBXGroup;
 			children = (
+				A1000000000000000000009C /* Chip.swift */,
+				A1000000000000000000009E /* MeterView.swift */,
 				A1000000000000000000008E /* Styles.swift */,
 				A1000000000000000000008C /* Tokens.swift */,
 			);
@@ -151,6 +191,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000079 /* AppCompositionRoot.swift */,
+				A100000000000000000000A7 /* AudioSubCommands.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -170,7 +211,15 @@
 		A10000000000000000000090 /* Recording */ = {
 			isa = PBXGroup;
 			children = (
+				A100000000000000000000B2 /* CaptionEvent.swift */,
+				A100000000000000000000B4 /* CaptionReducer.swift */,
+				A100000000000000000000B8 /* CaptionTiming.swift */,
+				A100000000000000000000BA /* CaptionClock.swift */,
+				A100000000000000000000BC /* CaptionRegions.swift */,
+				A100000000000000000000C0 /* CaptionLayout.swift */,
+				A100000000000000000000C4 /* CaptionMotion.swift */,
 				A1000000000000000000009A /* LiveOverlay.swift */,
+				A100000000000000000000A5 /* PanelView.swift */,
 				A10000000000000000000075 /* RecordingCoordinator.swift */,
 				A10000000000000000000073 /* RecordingPhase.swift */,
 			);
@@ -229,6 +278,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000002 /* AudioSource.swift */,
+				A100000000000000000000C8 /* MicrophoneAudioSource.swift */,
 				A10000000000000000000004 /* ScreenCaptureAudioSource.swift */,
 				A10000000000000000000003 /* WAVWriter.swift */,
 			);
@@ -272,6 +322,13 @@
 		A10000000000000000000069 /* AudioSubTests */ = {
 			isa = PBXGroup;
 			children = (
+				A100000000000000000000B0 /* CaptionDecodeTests.swift */,
+				A100000000000000000000B6 /* CaptionReducerTests.swift */,
+				A100000000000000000000BE /* CaptionRegionsTests.swift */,
+				A100000000000000000000C2 /* CaptionLayoutTests.swift */,
+				A100000000000000000000C6 /* CaptionMotionTests.swift */,
+				A100000000000000000000CA /* MicrophonePermissionTests.swift */,
+				A100000000000000000000CC /* CaptionReplayTests.swift */,
 				A10000000000000000000060 /* MatchSpansTests.swift */,
 				A10000000000000000000061 /* OverlayLayoutTests.swift */,
 				A10000000000000000000071 /* RecordingTransitionTests.swift */,
@@ -447,11 +504,16 @@
 				A10000000000000000000076 /* RecordingCoordinator.swift in Sources */,
 				A10000000000000000000078 /* ServiceProcessManager.swift in Sources */,
 				A1000000000000000000007A /* AppCompositionRoot.swift in Sources */,
+				A100000000000000000000A8 /* AudioSubCommands.swift in Sources */,
 				A1000000000000000000008D /* Tokens.swift in Sources */,
 				A1000000000000000000008F /* Styles.swift in Sources */,
+				A1000000000000000000009D /* Chip.swift in Sources */,
+				A1000000000000000000009F /* MeterView.swift in Sources */,
+				A100000000000000000000A6 /* PanelView.swift in Sources */,
 				A10000000000000000000012 /* AudioSource.swift in Sources */,
 				A10000000000000000000013 /* WAVWriter.swift in Sources */,
 				A10000000000000000000014 /* ScreenCaptureAudioSource.swift in Sources */,
+				A100000000000000000000C9 /* MicrophoneAudioSource.swift in Sources */,
 				A10000000000000000000019 /* ServiceRunner.swift in Sources */,
 				A1000000000000000000001A /* SubtitleSocket.swift in Sources */,
 				A1000000000000000000007C /* SubtitleServer.swift in Sources */,
@@ -464,6 +526,13 @@
 				A10000000000000000000097 /* TranscriptEdits.swift in Sources */,
 				A10000000000000000000099 /* ModelLibrary.swift in Sources */,
 				A1000000000000000000009B /* LiveOverlay.swift in Sources */,
+				A100000000000000000000B3 /* CaptionEvent.swift in Sources */,
+				A100000000000000000000B5 /* CaptionReducer.swift in Sources */,
+				A100000000000000000000B9 /* CaptionTiming.swift in Sources */,
+				A100000000000000000000BB /* CaptionClock.swift in Sources */,
+				A100000000000000000000BD /* CaptionRegions.swift in Sources */,
+				A100000000000000000000C1 /* CaptionLayout.swift in Sources */,
+				A100000000000000000000C5 /* CaptionMotion.swift in Sources */,
 				A10000000000000000000048 /* DashboardView.swift in Sources */,
 				A10000000000000000000049 /* ServiceAPI.swift in Sources */,
 				A1000000000000000000004B /* MatchSpans.swift in Sources */,
@@ -481,6 +550,13 @@
 				A10000000000000000000064 /* OverlayLayoutTests.swift in Sources */,
 				A10000000000000000000072 /* RecordingTransitionTests.swift in Sources */,
 				A1000000000000000000008A /* StreamThresholdTests.swift in Sources */,
+				A100000000000000000000B1 /* CaptionDecodeTests.swift in Sources */,
+				A100000000000000000000B7 /* CaptionReducerTests.swift in Sources */,
+				A100000000000000000000BF /* CaptionRegionsTests.swift in Sources */,
+				A100000000000000000000C3 /* CaptionLayoutTests.swift in Sources */,
+				A100000000000000000000C7 /* CaptionMotionTests.swift in Sources */,
+				A100000000000000000000CB /* MicrophonePermissionTests.swift in Sources */,
+				A100000000000000000000CD /* CaptionReplayTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

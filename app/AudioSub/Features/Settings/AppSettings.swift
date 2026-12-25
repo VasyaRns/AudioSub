@@ -73,13 +73,21 @@ struct SettingsDocument: Codable, Equatable {
     var folder: String = ""
     var format: String = "md"
     var retentionDays: Int?
-    var subtitleFontSize: Double = 22
-    var subtitleOpacity: Double = 0.7
+    var subtitleFontSize: Double = 30
+    var subtitleOpacity: Double = 0.78
     var subtitleLines: Int = 2
     /// Ширина окна субтитров в процентах ширины экрана.
     var subtitleWidth: Int = 50
     /// Уменьшать шрифт, если текст не умещается: не ниже 70 % выбранного и не ниже 12 пт.
     var subtitleFit: Bool = false
+    var subtitleSysColor: String = "#FFFFFF"
+    var subtitleMicColor: String = "#9FE8C7"
+    var subtitleBackground: String = "#000000"
+    var subtitleCollapseS: Int = 6
+    var subtitleAutohide: Bool = false
+    var subtitleAutohideS: Int = 4
+    var subtitleTextOpacity: Double = 1
+    var microphoneEnabled: Bool = false
     var offline: Bool = false
     var launchAtLogin: Bool = false
 
@@ -100,6 +108,14 @@ struct SettingsDocument: Codable, Equatable {
         case subtitleLines = "subtitle_lines"
         case subtitleWidth = "subtitle_width"
         case subtitleFit = "subtitle_fit"
+        case subtitleSysColor = "subtitle_sys_color"
+        case subtitleMicColor = "subtitle_mic_color"
+        case subtitleBackground = "subtitle_background"
+        case subtitleCollapseS = "subtitle_collapse_s"
+        case subtitleAutohide = "subtitle_autohide"
+        case subtitleAutohideS = "subtitle_autohide_s"
+        case subtitleTextOpacity = "subtitle_text_opacity"
+        case microphoneEnabled = "microphone_enabled"
         case offline
         case launchAtLogin = "launch_at_login"
     }
@@ -162,6 +178,38 @@ struct SettingsDocument: Codable, Equatable {
         }
         if fields["drop_short_phrases"] == nil {
             fields["drop_short_phrases"] = true
+            filled = true
+        }
+        if fields["subtitle_sys_color"] == nil {
+            fields["subtitle_sys_color"] = "#FFFFFF"
+            filled = true
+        }
+        if fields["subtitle_mic_color"] == nil {
+            fields["subtitle_mic_color"] = "#9FE8C7"
+            filled = true
+        }
+        if fields["subtitle_background"] == nil {
+            fields["subtitle_background"] = "#000000"
+            filled = true
+        }
+        if fields["subtitle_collapse_s"] == nil {
+            fields["subtitle_collapse_s"] = 6
+            filled = true
+        }
+        if fields["subtitle_autohide"] == nil {
+            fields["subtitle_autohide"] = false
+            filled = true
+        }
+        if fields["subtitle_autohide_s"] == nil {
+            fields["subtitle_autohide_s"] = 4
+            filled = true
+        }
+        if fields["subtitle_text_opacity"] == nil {
+            fields["subtitle_text_opacity"] = 1
+            filled = true
+        }
+        if fields["microphone_enabled"] == nil {
+            fields["microphone_enabled"] = false
             filled = true
         }
         if filled {
@@ -318,16 +366,22 @@ final class AppSettings: ObservableObject {
         onChange?()
     }
 
-    /// Ползунки 14–40 и 30–80. Старый файл с размером 12…48 не должен уезжать за край слайдера.
+    /// Шрифт 18–50, строки 1–6, интервалы 1–30. Старый файл зажимается в новые диапазоны.
     private func normalizeOverlay() {
-        let font = min(40, max(14, value.subtitleFontSize.rounded()))
+        let font = min(50, max(18, value.subtitleFontSize.rounded()))
         if value.subtitleFontSize != font { value.subtitleFontSize = font }
-        let lines = min(3, max(1, value.subtitleLines))
+        let lines = min(6, max(1, value.subtitleLines))
         if value.subtitleLines != lines { value.subtitleLines = lines }
         let width = min(80, max(30, value.subtitleWidth))
         if value.subtitleWidth != width { value.subtitleWidth = width }
         let opacity = min(1, max(0, value.subtitleOpacity))
         if value.subtitleOpacity != opacity { value.subtitleOpacity = opacity }
+        let textOpacity = min(1, max(0, value.subtitleTextOpacity))
+        if value.subtitleTextOpacity != textOpacity { value.subtitleTextOpacity = textOpacity }
+        let collapse = min(30, max(1, value.subtitleCollapseS))
+        if value.subtitleCollapseS != collapse { value.subtitleCollapseS = collapse }
+        let autohide = min(30, max(1, value.subtitleAutohideS))
+        if value.subtitleAutohideS != autohide { value.subtitleAutohideS = autohide }
     }
 
     private func applyLogin(_ enabled: Bool) {

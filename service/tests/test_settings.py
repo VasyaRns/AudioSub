@@ -349,7 +349,8 @@ def test_subtitle_overlay_settings_clamp_and_defaults(tmp_path):
 
     store = SettingsStore(tmp_path / "settings.json")
     fresh = store.load()
-    assert fresh["subtitle_font_size"] == 22
+    assert fresh["subtitle_font_size"] == 30
+    assert fresh["subtitle_opacity"] == 0.78
     assert fresh["subtitle_lines"] == 2
     assert fresh["subtitle_width"] == 50
     assert fresh["subtitle_fit"] is False
@@ -367,8 +368,9 @@ def test_subtitle_overlay_settings_clamp_and_defaults(tmp_path):
     assert saved["subtitle_fit"] is True
     assert saved["subtitle_lines"] == 1
     assert SettingsStore(store.path).load()["subtitle_width"] == 30
-    assert store.update({"subtitle_font_size": 48})["subtitle_font_size"] == 40
-    assert store.update({"subtitle_font_size": 10})["subtitle_font_size"] == 14
+    assert store.update({"subtitle_font_size": 48})["subtitle_font_size"] == 48
+    assert store.update({"subtitle_font_size": 80})["subtitle_font_size"] == 50
+    assert store.update({"subtitle_font_size": 10})["subtitle_font_size"] == 18
     with pytest.raises(ServiceError):
         store.update({"subtitle_width": 29})
     with pytest.raises(ServiceError):
@@ -381,3 +383,34 @@ def test_subtitle_overlay_settings_clamp_and_defaults(tmp_path):
     assert loaded["subtitle_width"] == 50
     assert loaded["subtitle_fit"] is False
     assert loaded["format"] == "txt"
+
+
+def test_caption_defaults_and_microphone_off(tmp_path):
+    from service.errors import ServiceError
+
+    store = SettingsStore(tmp_path / "settings.json")
+    document = store.load()
+    assert document["microphone_enabled"] is False
+    assert document["subtitle_font_size"] == 30
+    assert document["subtitle_opacity"] == 0.78
+    assert document["subtitle_lines"] == 2
+    assert document["subtitle_sys_color"] == "#FFFFFF"
+    assert document["subtitle_mic_color"] == "#9FE8C7"
+    assert document["subtitle_background"] == "#000000"
+    assert document["subtitle_collapse_s"] == 6
+    assert document["subtitle_autohide"] is False
+    assert document["subtitle_autohide_s"] == 4
+    assert document["subtitle_text_opacity"] == 1
+    saved = store.update({"microphone_enabled": True, "subtitle_lines": 6, "subtitle_font_size": 18})
+    assert saved["microphone_enabled"] is True
+    assert saved["subtitle_lines"] == 6
+    with pytest.raises(ServiceError):
+        store.update({"subtitle_lines": 7})
+    with pytest.raises(ServiceError):
+        store.update({"subtitle_collapse_s": 0})
+    old = tmp_path / "old.json"
+    old.write_text('{"subtitle_font_size": 22, "subtitle_opacity": 0.7, "subtitle_lines": 3}\n', encoding="utf-8")
+    loaded = SettingsStore(old).load()
+    assert loaded["subtitle_font_size"] == 22
+    assert loaded["subtitle_lines"] == 3
+    assert loaded["microphone_enabled"] is False

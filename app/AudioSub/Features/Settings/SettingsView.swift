@@ -18,13 +18,14 @@ struct SettingsPage: View {
     var body: some View {
         GeometryReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: SpaceToken.page) {
                     Text("Настройки")
-                        .font(.system(size: 26, weight: .bold))
+                        .font(TypeToken.font(TypeToken.pageTitle, weight: .bold))
                         .foregroundStyle(ColorToken.text)
+                        .accessibilityAddTraits(.isHeader)
                     if !settings.saveError.isEmpty {
                         Text(settings.saveError)
-                            .font(.system(size: 12))
+                            .font(TypeToken.font(TypeToken.footnote))
                             .foregroundStyle(ColorToken.stop)
                     }
 
@@ -34,9 +35,9 @@ struct SettingsPage: View {
                     group("Субтитры на экране") { overlay }
                     group("Приватность и запуск") { privacy }
                 }
-                .padding(.horizontal, 28)
-                .padding(.top, 28)
-                .padding(.bottom, 32)
+                .padding(.horizontal, SpaceToken.settingsPage)
+                .padding(.top, SpaceToken.settingsPage)
+                .padding(.bottom, SpaceToken.modelsPage)
                 .frame(maxWidth: 860, alignment: .leading)
                 // Ровно ширина панели, не .infinity: иначе документ шире окна и после прокрутки пусто.
                 .frame(width: proxy.size.width, alignment: .center)
@@ -56,6 +57,8 @@ struct SettingsPage: View {
                 recordingHotKey = false
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Настройки")
         .sheet(isPresented: $glossaryOpen) {
             GlossarySheet(rules: settings.value.glossary) { rules in
                 settings.update { $0.glossary = rules }
@@ -81,12 +84,14 @@ struct SettingsPage: View {
                 .labelsHidden()
                 .fixedSize()
                 .frame(minHeight: 28)
+                .accessibilityLabel("Источник звука")
             }
             if settings.value.audioSource == "applications" {
                 divider
                 row("Приложения", caption: appCaption) {
                     Button("Выбрать…") { appsOpen = true }
                         .buttonStyle(FieldButtonStyle())
+                        .accessibilityLabel("Выбрать приложения")
                 }
             }
             divider
@@ -95,6 +100,7 @@ struct SettingsPage: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .tint(ColorToken.ok)
+                    .accessibilityLabel("Не давать экрану засыпать")
             }
             divider
             row("Автопауза в тишине", caption: "Не создаёт пустых сессий") {
@@ -102,6 +108,7 @@ struct SettingsPage: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .tint(ColorToken.ok)
+                    .accessibilityLabel("Автопауза в тишине")
             }
             divider
             row("Горячая клавиша", caption: hotKeyCaption) {
@@ -115,18 +122,21 @@ struct SettingsPage: View {
             row("Модель", caption: modelCaption) {
                 if model.models.isEmpty {
                     Text("Нет модели")
-                        .font(.system(size: 13))
+                        .font(TypeToken.font(TypeToken.body))
                         .foregroundStyle(ColorToken.secondary)
                 } else {
                     MenuField(
                         selection: modelSelection,
-                        options: model.models.map { ($0.id, modelTitle($0)) })
+                        options: model.models.map { ($0.id, modelTitle($0)) },
+                        accessibilityName: "Модель")
                         .allowsHitTesting(modelLockedReason == nil)
                 }
             }
             divider
             row("Чувствительность к паузам", caption: nil) {
                 valueSlider(sensitivity, in: 0...1, number: sensitivityPercent, numberRange: 0...100, suffix: "%")
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Чувствительность к паузам")
             }
             divider
             row("Отбрасывать очень короткие фразы", caption: "Короче 0,4 с или двух символов не пишутся") {
@@ -134,11 +144,13 @@ struct SettingsPage: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .tint(ColorToken.ok)
+                    .accessibilityLabel("Отбрасывать очень короткие фразы")
             }
             divider
             row("Глоссарий замен", caption: glossaryCaption) {
                 Button("Изменить…") { glossaryOpen = true }
                     .buttonStyle(FieldButtonStyle())
+                    .accessibilityLabel("Изменить глоссарий")
             }
         }
     }
@@ -148,6 +160,7 @@ struct SettingsPage: View {
             row("Папка для текстов", caption: settings.folderCaption) {
                 Button("Выбрать…") { chooseFolder() }
                     .buttonStyle(FieldButtonStyle())
+                    .accessibilityLabel("Выбрать папку для текстов")
             }
             divider
             row("Формат", caption: nil) {
@@ -160,29 +173,49 @@ struct SettingsPage: View {
                 .labelsHidden()
                 .fixedSize()
                 .frame(minHeight: 28)
+                .accessibilityLabel("Формат")
             }
             divider
             row("Автоудаление записей", caption: "Старые сессии удаляются вместе с текстом") {
                 MenuField(
                     selection: retention,
-                    options: [(0, "Никогда"), (7, "7 дней"), (30, "30 дней"), (90, "90 дней")])
+                    options: [(0, "Никогда"), (7, "7 дней"), (30, "30 дней"), (90, "90 дней")],
+                    accessibilityName: "Автоудаление записей")
             }
         }
     }
 
     private var overlay: some View {
         VStack(spacing: 0) {
-            SubtitlePreview(style: previewStyle)
+            SubtitlePreview(settings: settings.value)
                 .frame(height: 236)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .padding(10)
             divider
+            row("Использовать микрофон", caption: "Второй канал субтитров. Доступ спрашивается только при старте записи.") {
+                Toggle("Использовать микрофон", isOn: settings.edit(\.microphoneEnabled))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .tint(ColorToken.ok)
+                    .accessibilityLabel("Использовать микрофон")
+            }
+            divider
             row("Размер текста", caption: nil) {
-                valueSlider(fontSlider, in: 14...40, number: fontPoints, numberRange: 14...40, suffix: "пт")
+                valueSlider(fontSlider, in: 18...50, number: fontPoints, numberRange: 18...50, suffix: "пт")
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Размер текста")
             }
             divider
             row("Непрозрачность фона", caption: nil) {
                 valueSlider(opacitySlider, in: 0...1, number: opacityPoints, numberRange: 0...100, suffix: "%")
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Непрозрачность фона")
+            }
+            divider
+            row("Непрозрачность текста", caption: nil) {
+                valueSlider(textOpacitySlider, in: 0...1, number: textOpacityPoints, numberRange: 0...100, suffix: "%")
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Непрозрачность текста")
             }
             divider
             row(
@@ -193,25 +226,66 @@ struct SettingsPage: View {
                     Text("1").tag(1)
                     Text("2").tag(2)
                     Text("3").tag(3)
+                    Text("4").tag(4)
+                    Text("5").tag(5)
+                    Text("6").tag(6)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
                 .frame(minHeight: 28)
+                .accessibilityLabel("Максимум строк")
             }
             divider
-            row("Ширина окна", caption: nil) {
-                valueSlider(widthSlider, in: 30...80, number: widthPoints, numberRange: 30...80, suffix: "%")
+            row("Цвет системного звука", caption: nil) {
+                ColorPicker("Цвет системного звука", selection: sysColor, supportsOpacity: false)
+                    .labelsHidden()
+                    .accessibilityLabel("Цвет системного звука")
             }
             divider
-            row(
-                "Подгонять размер под лимит строк",
-                caption: "Если текст не влезает, шрифт уменьшается (не меньше 70 % от выбранного)"
-            ) {
-                Toggle("Подгонять размер под лимит строк", isOn: settings.edit(\.subtitleFit))
+            row("Цвет микрофона", caption: nil) {
+                ColorPicker("Цвет микрофона", selection: micColor, supportsOpacity: false)
+                    .labelsHidden()
+                    .accessibilityLabel("Цвет микрофона")
+            }
+            divider
+            row("Цвет фона", caption: nil) {
+                ColorPicker("Цвет фона", selection: backgroundColor, supportsOpacity: false)
+                    .labelsHidden()
+                    .accessibilityLabel("Цвет фона")
+            }
+            divider
+            row("Сворачивать молчащий канал", caption: "Секунды тишины, после которых область закрывается") {
+                valueSlider(collapseSlider, in: 1...30, number: collapsePoints, numberRange: 1...30, suffix: "с")
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Сворачивать молчащий канал")
+            }
+            divider
+            row("Автоскрытие окна", caption: "После тишины плашка плавно прячется. Новая речь возвращает её.") {
+                Toggle("Автоскрытие окна", isOn: settings.edit(\.subtitleAutohide))
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .tint(ColorToken.ok)
+                    .accessibilityLabel("Автоскрытие окна")
+            }
+            if settings.value.subtitleAutohide {
+                divider
+                row("Ждать перед скрытием", caption: nil) {
+                    valueSlider(autohideSlider, in: 1...30, number: autohidePoints, numberRange: 1...30, suffix: "с")
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Ждать перед скрытием")
+                }
+            }
+            divider
+            row("Сбросить цвета и фон", caption: nil) {
+                Button("Сбросить") {
+                    settings.update {
+                        $0.subtitleSysColor = "#FFFFFF"
+                        $0.subtitleMicColor = "#9FE8C7"
+                        $0.subtitleBackground = "#000000"
+                    }
+                }
+                .accessibilityLabel("Сбросить цвета и фон")
             }
         }
     }
@@ -223,6 +297,7 @@ struct SettingsPage: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .tint(ColorToken.ok)
+                    .accessibilityLabel("Только офлайн")
             }
             divider
             row("Запускать при входе в систему", caption: settings.loginNote.isEmpty ? nil : settings.loginNote) {
@@ -230,43 +305,48 @@ struct SettingsPage: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .tint(ColorToken.ok)
+                    .accessibilityLabel("Запускать при входе в систему")
             }
             divider
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: SpaceToken.inline) {
                 Text("Токен Hugging Face")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(TypeToken.font(TypeToken.body, weight: .medium))
                     .foregroundStyle(ColorToken.text)
                 Text("Для закрытых репозиториев. Хранится в Связке ключей, не в файле настроек.")
-                    .font(.system(size: 12))
+                    .font(TypeToken.font(TypeToken.footnote))
                     .foregroundStyle(ColorToken.tertiary)
-                HStack(spacing: 10) {
+                HStack(spacing: SpaceToken.control) {
                     SecureField("hf_…", text: $token)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13))
+                        .font(TypeToken.font(TypeToken.body))
                         .foregroundStyle(ColorToken.text)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, SpaceToken.control)
                         .frame(height: 32)
-                        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
+                        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: RadiusToken.control))
+                        .accessibilityLabel("Токен Hugging Face")
                     Button("Сохранить") { saveToken() }
                         .buttonStyle(FieldButtonStyle())
+                        .accessibilityLabel("Сохранить токен Hugging Face")
                 }
                 if !tokenNote.isEmpty {
                     Text(tokenNote)
-                        .font(.system(size: 12))
+                        .font(TypeToken.font(TypeToken.footnote))
                         .foregroundStyle(ColorToken.secondary)
                 }
             }
-            .padding(14)
+            .padding(SpaceToken.list)
         }
     }
 
     private var hotKeyField: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: SpaceToken.chip) {
             Button(recordingHotKey ? "Клавиша…" : (settings.value.hotkey?.title ?? "Нет")) {
                 recordingHotKey.toggle()
             }
             .buttonStyle(FieldButtonStyle())
             .help("Нажмите и введите новое сочетание")
+            .accessibilityLabel("Горячая клавиша")
+            .accessibilityValue(recordingHotKey ? "Ожидание сочетания" : (settings.value.hotkey?.title ?? "Нет"))
             .focused($hotKeyFieldFocused)
             .overlay {
                 if recordingHotKey {
@@ -282,11 +362,11 @@ struct SettingsPage: View {
                     recordingHotKey = false
                 }                 label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(TypeToken.font(TypeToken.caption, weight: .semibold))
                         .frame(width: 28, height: 28)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
                 .foregroundStyle(ColorToken.secondary)
                 .help("Убрать сочетание")
                 .accessibilityLabel("Сбросить горячую клавишу")
@@ -344,20 +424,11 @@ struct SettingsPage: View {
         )
     }
 
-    private var previewStyle: SubtitleStyle {
-        SubtitleStyle(
-            fontSize: settings.value.subtitleFontSize,
-            opacity: settings.value.subtitleOpacity,
-            lineLimit: settings.value.subtitleLines,
-            widthPercent: settings.value.subtitleWidth,
-            fit: settings.value.subtitleFit)
-    }
-
     private var fontSlider: Binding<Double> {
         Binding(
-            get: { min(40, max(14, settings.value.subtitleFontSize.rounded())) },
+            get: { min(50, max(18, settings.value.subtitleFontSize.rounded())) },
             set: { newValue in
-                let rounded = min(40, max(14, newValue.rounded()))
+                let rounded = min(50, max(18, newValue.rounded()))
                 guard settings.value.subtitleFontSize != rounded else { return }
                 settings.update { $0.subtitleFontSize = rounded }
             }
@@ -389,21 +460,72 @@ struct SettingsPage: View {
         )
     }
 
-    private var widthSlider: Binding<Double> {
+    private var textOpacitySlider: Binding<Double> {
         Binding(
-            get: { Double(min(80, max(30, settings.value.subtitleWidth))) },
+            get: { min(1, max(0, (settings.value.subtitleTextOpacity * 100).rounded() / 100)) },
             set: { newValue in
-                let rounded = min(80, max(30, Int(newValue.rounded())))
-                guard settings.value.subtitleWidth != rounded else { return }
-                settings.update { $0.subtitleWidth = rounded }
+                let stored = min(100, max(0, (newValue * 100).rounded())) / 100
+                guard abs(settings.value.subtitleTextOpacity - stored) > 0.0001 else { return }
+                settings.update { $0.subtitleTextOpacity = stored }
             }
         )
     }
 
-    private var widthPoints: Binding<Int> {
+    private var textOpacityPoints: Binding<Int> {
         Binding(
-            get: { Int(widthSlider.wrappedValue.rounded()) },
-            set: { widthSlider.wrappedValue = Double($0) }
+            get: { Int((textOpacitySlider.wrappedValue * 100).rounded()) },
+            set: { textOpacitySlider.wrappedValue = Double($0) / 100 }
+        )
+    }
+
+    private var collapseSlider: Binding<Double> {
+        Binding(
+            get: { Double(min(30, max(1, settings.value.subtitleCollapseS))) },
+            set: { settings.update { $0.subtitleCollapseS = min(30, max(1, Int($0.rounded()))) } }
+        )
+    }
+
+    private var collapsePoints: Binding<Int> {
+        Binding(
+            get: { min(30, max(1, settings.value.subtitleCollapseS)) },
+            set: { collapseSlider.wrappedValue = Double($0) }
+        )
+    }
+
+    private var autohideSlider: Binding<Double> {
+        Binding(
+            get: { Double(min(30, max(1, settings.value.subtitleAutohideS))) },
+            set: { settings.update { $0.subtitleAutohideS = min(30, max(1, Int($0.rounded()))) } }
+        )
+    }
+
+    private var autohidePoints: Binding<Int> {
+        Binding(
+            get: { min(30, max(1, settings.value.subtitleAutohideS)) },
+            set: { autohideSlider.wrappedValue = Double($0) }
+        )
+    }
+
+    private var sysColor: Binding<Color> {
+        colorBinding(\.subtitleSysColor, fallback: "#FFFFFF")
+    }
+
+    private var micColor: Binding<Color> {
+        colorBinding(\.subtitleMicColor, fallback: "#9FE8C7")
+    }
+
+    private var backgroundColor: Binding<Color> {
+        colorBinding(\.subtitleBackground, fallback: "#000000")
+    }
+
+    private func colorBinding(_ keyPath: WritableKeyPath<SettingsDocument, String>, fallback: String) -> Binding<Color> {
+        Binding(
+            get: {
+                Color(nsColor: CaptionPaint.color(settings.value[keyPath: keyPath], fallback: CaptionPaint.color(fallback, fallback: .white)))
+            },
+            set: { newValue in
+                settings.update { $0[keyPath: keyPath] = CaptionPaint.hex(from: newValue) }
+            }
         )
     }
 
@@ -460,35 +582,36 @@ struct SettingsPage: View {
     }
 
     private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: SpaceToken.inline) {
             Text(title)
-                .font(.system(size: 11, weight: .medium))
+                .font(TypeToken.font(TypeToken.caption, weight: .medium))
                 .foregroundStyle(ColorToken.tertiary)
-                .padding(.leading, 1)
+                .padding(.leading, SpaceToken.hairline)
+                .accessibilityAddTraits(.isHeader)
             content()
-                .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
+                .background(ColorToken.card, in: RoundedRectangle(cornerRadius: RadiusToken.panel))
         }
     }
 
     private func row<Control: View>(_ title: String, caption: String?, @ViewBuilder control: () -> Control) -> some View {
         let hasCaption = !(caption ?? "").isEmpty
-        return HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
+        return HStack(alignment: .center, spacing: SpaceToken.section) {
+            VStack(alignment: .leading, spacing: SpaceToken.tight) {
                 Text(title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(TypeToken.font(TypeToken.body, weight: .medium))
                     .foregroundStyle(ColorToken.text)
                 if let caption, hasCaption {
                     Text(caption)
-                        .font(.system(size: 11))
+                        .font(TypeToken.font(TypeToken.caption))
                         .foregroundStyle(caption == settings.hotKeyError || caption == settings.loginNote ? ColorToken.stop : ColorToken.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 12)
+            Spacer(minLength: SpaceToken.card)
             control()
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, hasCaption ? 9 : 8)
+        .padding(.horizontal, SpaceToken.list)
+        .padding(.vertical, hasCaption ? SpaceToken.row : SpaceToken.inline)
         .frame(minHeight: hasCaption ? 50 : 40)
     }
 
@@ -550,6 +673,7 @@ struct SettingsPage: View {
 private struct MenuField<T: Hashable>: View {
     var selection: Binding<T>
     var options: [(T, String)]
+    var accessibilityName: String
 
     var body: some View {
         let current = options.first { $0.0 == selection.wrappedValue }?.1 ?? ""
@@ -558,38 +682,41 @@ private struct MenuField<T: Hashable>: View {
                 Button(option.1) { selection.wrappedValue = option.0 }
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: SpaceToken.chip) {
                 Text(current)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(TypeToken.font(TypeToken.footnote, weight: .medium))
                     .foregroundStyle(ColorToken.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(TypeToken.font(TypeToken.compact, weight: .semibold))
                     .foregroundStyle(ColorToken.secondary)
+                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, SpaceToken.control)
             .frame(height: 28)
             .contentShape(Rectangle())
-            .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 6))
+            .background(ColorToken.field, in: RoundedRectangle(cornerRadius: RadiusToken.chip))
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
         .menuIndicator(.hidden)
         .fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel(accessibilityName)
+        .accessibilityValue(current)
     }
 }
 
 private struct FieldButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12, weight: .medium))
+            .font(TypeToken.font(TypeToken.footnote, weight: .medium))
             .foregroundStyle(ColorToken.text)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, SpaceToken.control)
             .frame(minHeight: 28)
             .contentShape(Rectangle())
-            .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 6))
-            .opacity(configuration.isPressed ? 0.75 : 1)
+            .background(ColorToken.field, in: RoundedRectangle(cornerRadius: RadiusToken.chip))
+            .opacity(configuration.isPressed ? PressableButtonStyle.pressedOpacity : 1)
     }
 }
 
@@ -659,27 +786,29 @@ private struct GlossarySheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: SpaceToken.section) {
             Text("Глоссарий замен")
-                .font(.system(size: 18, weight: .semibold))
+                .font(TypeToken.font(TypeToken.sheetTitle, weight: .semibold))
+                .foregroundStyle(ColorToken.text)
+                .accessibilityAddTraits(.isHeader)
             Text("Что распозналось → чем заменить. Пустое «на что» убирает слово. «ну» не трогает «нужен».")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .font(TypeToken.font(TypeToken.footnote))
+                .foregroundStyle(ColorToken.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
-                VStack(spacing: 8) {
+                VStack(spacing: SpaceToken.inline) {
                     ForEach(rules.indices, id: \.self) { index in
-                        HStack(spacing: 8) {
-                            TextField("ну", text: $rules[index].source)
-                                .textFieldStyle(.roundedBorder)
+                        HStack(spacing: SpaceToken.inline) {
+                            sheetField("ну", text: $rules[index].source, label: "Что распозналось")
                             Text("→")
-                                .foregroundStyle(.secondary)
-                            TextField("на что", text: $rules[index].replacement)
-                                .textFieldStyle(.roundedBorder)
+                                .foregroundStyle(ColorToken.secondary)
+                                .accessibilityHidden(true)
+                            sheetField("на что", text: $rules[index].replacement, label: "Чем заменить")
                             Button {
                                 rules.remove(at: index)
                             } label: {
                                 Image(systemName: "minus.circle")
+                                    .foregroundStyle(ColorToken.secondary)
                                     .frame(width: 28, height: 28)
                                     .contentShape(Rectangle())
                             }
@@ -689,6 +818,7 @@ private struct GlossarySheet: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
             HStack {
                 Button("Добавить") {
                     rules.append(GlossaryRule(source: "", replacement: ""))
@@ -709,8 +839,24 @@ private struct GlossarySheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
+        .padding(SpaceToken.sheet)
         .frame(width: 520, height: 360)
+        .background(ColorToken.window)
+        .preferredColorScheme(.dark)
+        .presentationBackground(ColorToken.window)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Глоссарий замен")
+    }
+
+    private func sheetField(_ prompt: String, text: Binding<String>, label: String) -> some View {
+        TextField(prompt, text: text)
+            .textFieldStyle(.plain)
+            .font(TypeToken.font(TypeToken.body))
+            .foregroundStyle(ColorToken.text)
+            .padding(.horizontal, SpaceToken.inline)
+            .frame(height: 28)
+            .background(ColorToken.field, in: RoundedRectangle(cornerRadius: RadiusToken.control))
+            .accessibilityLabel(label)
     }
 }
 
@@ -728,28 +874,37 @@ private struct ApplicationSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: SpaceToken.section) {
             Text("Выбранные приложения")
-                .font(.system(size: 18, weight: .semibold))
+                .font(TypeToken.font(TypeToken.sheetTitle, weight: .semibold))
+                .foregroundStyle(ColorToken.text)
+                .accessibilityAddTraits(.isHeader)
             Text("Звук только этих запущенных приложений. Остальные в запись не попадают.")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .font(TypeToken.font(TypeToken.footnote))
+                .foregroundStyle(ColorToken.secondary)
             if !error.isEmpty {
                 Text(error)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.red)
+                    .font(TypeToken.font(TypeToken.footnote))
+                    .foregroundStyle(ColorToken.stop)
             }
             List(apps) { app in
                 Toggle(isOn: binding(app.id)) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: SpaceToken.tight) {
                         Text(app.name)
+                            .foregroundStyle(ColorToken.text)
                         Text(app.id)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                            .font(TypeToken.font(TypeToken.caption))
+                            .foregroundStyle(ColorToken.secondary)
                     }
                 }
                 .toggleStyle(.checkbox)
+                .tint(ColorToken.accent)
+                .accessibilityLabel(app.name)
+                .accessibilityValue(app.id)
+                .listRowBackground(ColorToken.card)
             }
+            .scrollContentBackground(.hidden)
+            .background(ColorToken.card, in: RoundedRectangle(cornerRadius: RadiusToken.panel))
             HStack {
                 Spacer()
                 Button("Отмена") { dismiss() }
@@ -762,8 +917,13 @@ private struct ApplicationSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
+        .padding(SpaceToken.sheet)
         .frame(width: 460, height: 420)
+        .background(ColorToken.window)
+        .preferredColorScheme(.dark)
+        .presentationBackground(ColorToken.window)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Выбранные приложения")
         .task { await load() }
     }
 

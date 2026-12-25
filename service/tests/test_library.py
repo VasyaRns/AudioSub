@@ -154,6 +154,65 @@ def test_deferred_session_of_same_minute_is_active(tmp_path):
     assert [item["active"] for item in journal.sessions()] == [False, False]
 
 
+def test_mic_marker_is_stored_but_stripped_from_text(tmp_path):
+    from service.library.text import phrase_lines, phrase_records, split_source
+
+    started = datetime(2026, 12, 10, 10, 52)
+    text = "# 2026-12-10 10:52\n[10:52:01] системная\n[10:52:02] {mic} с микрофона\n"
+    assert split_source("{mic} с микрофона") == ("mic", "с микрофона")
+    assert split_source("системная") == ("sys", "системная")
+    assert [body for _, body in phrase_lines(text, started)] == ["системная", "с микрофона"]
+    assert phrase_records(text, started)[1][2] == "mic"
+
+    folder, database = paths(tmp_path)
+    journal = Journal(folder, database, None)
+    session_id = journal.begin_session(datetime(2026, 12, 10, 10, 52, 40))
+    journal.append_phrase(session_id, 1.0, 2.0, "системная", 10, source="sys")
+    attached = journal.attach_session(session_id)
+    assert attached == session_id
+    assert journal.live_session_id() == session_id
+    journal.append_phrase(session_id, 2.0, 3.0, "с микрофона", 11, source="mic")
+    journal.end_session(session_id)
+    journal.end_session(session_id)
+    raw = (folder / f"{session_id}.md").read_text(encoding="utf-8")
+    assert "[10:52:01] системная\n" in raw
+    assert "[10:52:02] {mic} с микрофона\n" in raw
+    detail = journal.session(session_id)
+    assert [item["text"] for item in detail["phrases"]] == ["системная", "с микрофона"]
+    connection = sqlite3.connect(database)
+    assert [row[0] for row in connection.execute("SELECT source FROM phrases ORDER BY n")] == ["sys", "mic"]
+    connection.close()
+
+    wipe(database)
+    restored = Journal(folder, database, None)
+    restored.open()
+    rebuilt = restored.session(session_id)
+    assert [item["text"] for item in rebuilt["phrases"]] == ["системная", "с микрофона"]
+    connection = sqlite3.connect(database)
+    assert [row[0] for row in connection.execute("SELECT source FROM phrases ORDER BY n")] == ["sys", "mic"]
+    connection.close()
+
+
+def test_deferred_attach_keeps_session_until_every_holder_leaves(tmp_path):
+    folder, database = paths(tmp_path)
+    journal = Journal(folder, database, None)
+    session_id = journal.begin_session(datetime(2026, 12, 10, 10, 52), defer=True)
+    attached = journal.attach_session(session_id)
+    assert attached == session_id
+    assert journal.live_session_id() == session_id
+    assert not folder.exists() or list(folder.iterdir()) == []
+
+    journal.end_session(session_id)
+    assert journal.live_session_id() == session_id
+    assert not folder.exists() or list(folder.iterdir()) == []
+
+    journal.append_phrase(session_id, 1.0, 2.0, "с микрофона", 10, source="mic")
+    journal.end_session(session_id)
+    raw = (folder / f"{session_id}.md").read_text(encoding="utf-8")
+    assert "{mic} с микрофона" in raw
+    assert journal.session(session_id)["phrases"][0]["text"] == "с микрофона"
+
+
 def test_rebuild_drops_subsecond_fields(tmp_path):
     folder, database = paths(tmp_path)
     journal = Journal(folder, database, "gigaam-v3-e2e-ctc")

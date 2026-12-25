@@ -56,11 +56,15 @@ struct MainWindow: View {
         .containerBackground(ColorToken.window, for: .window)
         .tint(ColorToken.accent)
         .preferredColorScheme(.dark)
+        .accessibilityLabel("Субтитры")
         .task { await poll() }
         .task(id: model.endpoint) { await watchHistory() }
         .onAppear { applyRequestedSection(model.requestedSection) }
         .onChange(of: model.requestedSection) { _, value in
             applyRequestedSection(value)
+        }
+        .onChange(of: model.searchFocusTick) { _, _ in
+            section = .history
         }
         .onChange(of: columnVisibility) { _, value in
             if value == .detailOnly {
@@ -86,49 +90,58 @@ struct MainWindow: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: SpaceToken.xs) {
+            HStack(spacing: SpaceToken.inline) {
                 Image(systemName: "waveform")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(TypeToken.font(TypeToken.callout, weight: .semibold))
                     .foregroundStyle(ColorToken.accent)
+                    .accessibilityHidden(true)
                 Text("Субтитры")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(TypeToken.font(TypeToken.headline, weight: .semibold))
                     .foregroundStyle(ColorToken.text)
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .padding(.bottom, 18)
+            .padding(.horizontal, SpaceToken.control)
+            .padding(.top, SpaceToken.inline)
+            .padding(.bottom, SpaceToken.cardPad)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityLabel("Субтитры")
 
             ForEach(AppSection.allCases) { item in
                 let selected = section == item
                 Button {
                     section = item
                 } label: {
-                    HStack(spacing: 9) {
+                    HStack(spacing: SpaceToken.row) {
                         Image(systemName: item.symbol)
-                            .font(.system(size: 13, weight: .regular))
+                            .font(TypeToken.font(TypeToken.body, weight: .regular))
                             .foregroundStyle(selected ? ColorToken.accent : ColorToken.secondary)
                             .frame(width: 16, height: 16)
+                            .accessibilityHidden(true)
                         Text(item.title)
-                            .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                            .font(TypeToken.font(TypeToken.body, weight: selected ? .semibold : .regular))
                             .foregroundStyle(selected ? ColorToken.text : ColorToken.text.opacity(0.82))
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, SpaceToken.control)
                     .frame(maxWidth: .infinity, minHeight: 28)
                     .contentShape(Rectangle())
-                    .background(selected ? ColorToken.selected : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                    .background(selected ? ColorToken.selected : Color.clear, in: RoundedRectangle(cornerRadius: RadiusToken.field))
                 }
                 .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel(item.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
 
             Spacer(minLength: 0)
             serviceCard
         }
-        .padding(.horizontal, 15)
-        .padding(.bottom, 16)
+        .padding(.horizontal, SpaceToken.sidebar)
+        .padding(.bottom, SpaceToken.section)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(ColorToken.sidebar)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Разделы")
         .onMoveCommand { direction in
             moveSection(direction)
         }
@@ -148,25 +161,45 @@ struct MainWindow: View {
     }
 
     private var serviceCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(serviceUp ? ColorToken.ok : ColorToken.stop)
-                    .frame(width: 8, height: 8)
-                Text(serviceUp ? "Сервис работает" : (model.endpoint == nil && model.serviceProblem == nil ? "Сервис запускается" : "Сервис недоступен"))
-                    .font(.system(size: 12, weight: .medium))
+        VStack(alignment: .leading, spacing: SpaceToken.sm) {
+            HStack(spacing: SpaceToken.inline) {
+                serviceMark
+                Text(serviceTitle)
+                    .font(TypeToken.font(TypeToken.footnote, weight: .medium))
                     .foregroundStyle(ColorToken.text)
                     .lineLimit(1)
             }
             Text(serviceDetail)
-                .font(.system(size: 11))
+                .font(TypeToken.font(TypeToken.caption))
                 .foregroundStyle(ColorToken.tertiary)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(12)
+        .padding(SpaceToken.card)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 10))
+        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: RadiusToken.card))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(serviceTitle)
+        .accessibilityValue(serviceDetail.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// Работает — залитый круг, иначе кольцо: статус читается и без цвета.
+    private var serviceMark: some View {
+        Group {
+            if serviceUp {
+                Circle()
+                    .fill(ColorToken.ok)
+            } else {
+                Circle()
+                    .strokeBorder(ColorToken.stop, lineWidth: 1.5)
+            }
+        }
+        .frame(width: 8, height: 8)
+        .accessibilityHidden(true)
+    }
+
+    private var serviceTitle: String {
+        serviceUp ? "Сервис работает" : (model.endpoint == nil && model.serviceProblem == nil ? "Сервис запускается" : "Сервис недоступен")
     }
 
     private var detail: some View {
@@ -178,10 +211,10 @@ struct MainWindow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             case .history:
                 HStack(spacing: 0) {
-                    HistoryList(store: history)
+                    HistoryList(store: history, searchFocusTick: model.searchFocusTick)
                         .frame(width: 276)
                     Divider()
-                    HistoryReader(store: history, livePartial: model.livePartial)
+                    HistoryReader(store: history, livePartial: model.livePartial, model: model)
                 }
             case .models:
                 ModelsPage(model: model)
@@ -191,6 +224,8 @@ struct MainWindow: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(ColorToken.window)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(section.title)
     }
 
     private var serviceUp: Bool {
@@ -243,20 +278,21 @@ private struct DashboardPage: View {
     var stats: ServiceStats?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: SpaceToken.reader) {
+            VStack(alignment: .leading, spacing: SpaceToken.tight) {
                 Text("Дашборд")
-                    .font(.system(size: 26, weight: .bold))
+                    .font(TypeToken.font(TypeToken.pageTitle, weight: .bold))
                     .foregroundStyle(ColorToken.text)
+                    .accessibilityAddTraits(.isHeader)
                 Text(todayCaption)
-                    .font(.system(size: 13))
+                    .font(TypeToken.font(TypeToken.body))
                     .foregroundStyle(ColorToken.secondary)
             }
 
             hero
             statRow
 
-            HStack(alignment: .top, spacing: 15) {
+            HStack(alignment: .top, spacing: SpaceToken.sidebar) {
                 chart
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 checks
@@ -264,38 +300,66 @@ private struct DashboardPage: View {
             }
             .frame(maxHeight: .infinity)
         }
-        .padding(.horizontal, 30)
-        .padding(.top, 28)
-        .padding(.bottom, 30)
+        .padding(.horizontal, SpaceToken.dashboardPage)
+        .padding(.top, SpaceToken.settingsPage)
+        .padding(.bottom, SpaceToken.dashboardPage)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var hero: some View {
         HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(recording ? ColorToken.stop : ColorToken.tertiary)
-                        .frame(width: 7, height: 7)
+            VStack(alignment: .leading, spacing: SpaceToken.tight) {
+                HStack(spacing: SpaceToken.inline) {
+                    statusMark
                     Text(statusTitle)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(TypeToken.font(TypeToken.footnote, weight: .medium))
                         .foregroundStyle(ColorToken.secondary)
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Статус записи")
+                .accessibilityValue(statusTitle)
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Text(clock(context.date))
-                        .font(.system(size: 40, weight: .bold))
+                        .font(TypeToken.font(TypeToken.heroClock, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(ColorToken.text)
+                        .accessibilityLabel("Длительность записи")
+                        .accessibilityValue(clock(context.date))
                 }
                 Text(heroCaption)
-                    .font(.system(size: 12))
+                    .font(TypeToken.font(TypeToken.footnote))
                     .foregroundStyle(ColorToken.tertiary)
                     .lineLimit(failure == nil ? 2 : 3)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 16)
-            HStack(spacing: 20) {
+            .accessibilityElement(children: .contain)
+            Spacer(minLength: SpaceToken.section)
+            HStack(spacing: SpaceToken.sheet) {
                 meter
+                Button {
+                    model.overlay.setVisible(!model.overlay.isVisible)
+                } label: {
+                    Image(systemName: "captions.bubble")
+                        .font(TypeToken.font(TypeToken.body, weight: .medium))
+                        .foregroundStyle(ColorToken.text)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: RadiusToken.control))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel(model.overlay.isVisible ? "Скрыть субтитры" : "Показать субтитры")
+                Button {
+                    model.requestedSection = "settings"
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(TypeToken.font(TypeToken.body, weight: .medium))
+                        .foregroundStyle(ColorToken.text)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: RadiusToken.control))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("Настройки")
                 if model.offersInstall || model.isInstalling {
                     Button {
                         Task { await model.install() }
@@ -307,15 +371,16 @@ private struct DashboardPage: View {
                                 Text("Установить")
                             }
                         }
-                        .font(.system(size: 13, weight: .medium))
+                        .font(TypeToken.font(TypeToken.body, weight: .medium))
                         .foregroundStyle(ColorToken.text)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, SpaceToken.list)
                         .frame(minHeight: 32)
                         .contentShape(Rectangle())
-                        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: 8))
+                        .background(ColorToken.field, in: RoundedRectangle(cornerRadius: RadiusToken.control))
                     }
                     .buttonStyle(PressableButtonStyle())
                     .disabled(model.isInstalling)
+                    .accessibilityLabel(model.isInstalling ? "Установка" : "Установить")
                 }
                 Button {
                     Task {
@@ -327,36 +392,50 @@ private struct DashboardPage: View {
                     }
                 } label: {
                     Text(recording ? "Остановить" : "Начать")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(TypeToken.font(TypeToken.body, weight: .bold))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, SpaceToken.list)
                         .frame(minHeight: 32)
                         .contentShape(Rectangle())
-                        .background(recording ? ColorToken.stop : ColorToken.accent, in: RoundedRectangle(cornerRadius: 8))
+                        .background(recording ? ColorToken.stop : ColorToken.accent, in: RoundedRectangle(cornerRadius: RadiusToken.control))
                 }
                 .buttonStyle(PressableButtonStyle())
                 .disabled(model.phase == .stopping || (model.isBusy && !model.canStop))
+                .accessibilityLabel(recording ? "Остановить запись" : "Начать запись")
             }
         }
-        .padding(.horizontal, 19)
-        .padding(.vertical, 18)
+        .padding(.horizontal, SpaceToken.hero)
+        .padding(.vertical, SpaceToken.cardPad)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
+        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: RadiusToken.panel))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Запись")
+    }
+
+    /// Запись — залитый круг, покой — кольцо: статус читается и без цвета.
+    private var statusMark: some View {
+        Group {
+            if recording {
+                Circle()
+                    .fill(ColorToken.stop)
+            } else {
+                Circle()
+                    .strokeBorder(ColorToken.tertiary, lineWidth: 1.5)
+            }
+        }
+        .frame(width: 7, height: 7)
+        .accessibilityHidden(true)
     }
 
     private var meter: some View {
-        HStack(alignment: .center, spacing: 2.5) {
-            ForEach(Array(model.meter.enumerated()), id: \.offset) { _, value in
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(model.isLive ? ColorToken.accent : ColorToken.selected)
-                    .frame(width: 3, height: model.isLive ? max(4, value * 24) : 2)
-            }
-        }
-        .frame(width: 108, height: 24)
+        MeterView(levels: model.meter, active: model.isLive, style: .dashboard)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Уровень звука")
+            .accessibilityValue(model.isLive ? "Идёт запись" : "Запись не идёт")
     }
 
     private var statRow: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: SpaceToken.list) {
             StatTile(title: "Сегодня", value: HistoryFormat.duration(stats?.today.durationS ?? 0), caption: deltaCaption)
             StatTile(title: "Фраз", value: grouped(stats?.today.phrases ?? 0), caption: sessionsCaption(stats?.today.sessions ?? 0))
             StatTile(title: "Слов", value: grouped(stats?.today.words ?? 0), caption: rateCaption)
@@ -365,14 +444,15 @@ private struct DashboardPage: View {
     }
 
     private var chart: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: SpaceToken.sheet) {
             HStack {
                 Text("Активность за 7 дней")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(TypeToken.font(TypeToken.headline, weight: .semibold))
                     .foregroundStyle(ColorToken.text)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text("минут в день")
-                    .font(.system(size: 11))
+                    .font(TypeToken.font(TypeToken.caption))
                     .foregroundStyle(ColorToken.tertiary)
             }
             GeometryReader { geo in
@@ -381,25 +461,31 @@ private struct DashboardPage: View {
                 let barSpace = max(0, geo.size.height - 21)
                 HStack(alignment: .bottom, spacing: 0) {
                     ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
-                        if index > 0 { Spacer(minLength: 4) }
-                        VStack(spacing: 7) {
-                            RoundedRectangle(cornerRadius: 6)
+                        if index > 0 { Spacer(minLength: SpaceToken.sm) }
+                        VStack(spacing: SpaceToken.chart) {
+                            RoundedRectangle(cornerRadius: RadiusToken.chip)
                                 .fill(day.isToday ? ColorToken.accent : ColorToken.bar)
                                 .frame(width: 37, height: max(3, barSpace * Double(day.seconds) / Double(maxSeconds)))
+                                .accessibilityHidden(true)
                             Text(weekday(day.id))
-                                .font(.system(size: 11, weight: day.isToday ? .bold : .regular))
+                                .font(TypeToken.font(TypeToken.caption, weight: day.isToday ? .bold : .regular))
                                 .foregroundStyle(day.isToday ? ColorToken.text : ColorToken.tertiary)
                         }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(weekday(day.id))
+                        .accessibilityValue(HistoryFormat.duration(day.seconds))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 18)
-        .padding(.bottom, 16)
+        .padding(.horizontal, SpaceToken.cardPad)
+        .padding(.top, SpaceToken.cardPad)
+        .padding(.bottom, SpaceToken.section)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
+        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: RadiusToken.panel))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Активность за 7 дней")
     }
 
     // Всегда семь дней до сегодня: без данных макет показывает подписи и нулевые столбики.
@@ -420,20 +506,23 @@ private struct DashboardPage: View {
     }
 
     private var checks: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: SpaceToken.card) {
             Text("Проверки")
-                .font(.system(size: 15, weight: .semibold))
+                .font(TypeToken.font(TypeToken.headline, weight: .semibold))
                 .foregroundStyle(ColorToken.text)
-                .padding(.bottom, 2)
+                .padding(.bottom, SpaceToken.tight)
+                .accessibilityAddTraits(.isHeader)
             CheckRow(ok: screenAllowed, title: "Разрешение на запись звука", value: screenAllowed ? "ОК" : "Нет")
             CheckRow(ok: health?.audio == true, title: "Звук приходит", value: soundValue)
             CheckRow(ok: health?.modelLoaded == true, title: "Модель загружена", value: health?.modelId ?? "нет")
             CheckRow(ok: (health?.diskFreeBytes ?? 0) >= Self.minFreeDiskBytes, title: "Место на диске", value: health.map { formatBytes($0.diskFreeBytes) } ?? "—")
             Spacer(minLength: 0)
         }
-        .padding(18)
+        .padding(SpaceToken.cardPad)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
+        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: RadiusToken.panel))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Проверки")
     }
 
     /// Десятичные байты, как в `formatBytes`: порог совпадает с подписью «500 МБ».
@@ -536,23 +625,26 @@ private struct StatTile: View {
     var caption: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: SpaceToken.xs) {
             Text(title)
-                .font(.system(size: 11, weight: .medium))
+                .font(TypeToken.font(TypeToken.caption, weight: .medium))
                 .foregroundStyle(ColorToken.tertiary)
             Text(value)
-                .font(.system(size: 24, weight: .bold))
+                .font(TypeToken.font(TypeToken.statValue, weight: .bold))
                 .foregroundStyle(ColorToken.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             Text(caption)
-                .font(.system(size: 11))
+                .font(TypeToken.font(TypeToken.caption))
                 .foregroundStyle(ColorToken.secondary)
                 .lineLimit(1)
         }
-        .padding(15)
+        .padding(SpaceToken.sidebar)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: 12))
+        .background(ColorToken.card, in: RoundedRectangle(cornerRadius: RadiusToken.panel))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(title)
+        .accessibilityValue("\(value), \(caption)")
     }
 }
 
@@ -562,23 +654,27 @@ private struct CheckRow: View {
     var value: String
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: SpaceToken.inline) {
             Image(systemName: ok ? "checkmark" : "xmark")
-                .font(.system(size: 11, weight: .bold))
+                .font(TypeToken.font(TypeToken.caption, weight: .bold))
                 .foregroundStyle(ok ? ColorToken.ok : ColorToken.stop)
                 .frame(width: 14, height: 16)
+                .accessibilityHidden(true)
             Text(title)
-                .font(.system(size: 12.5))
+                .font(TypeToken.font(TypeToken.footnoteLoose))
                 .foregroundStyle(ColorToken.text)
                 .lineLimit(1)
                 .layoutPriority(1)
-            Spacer(minLength: 8)
+            Spacer(minLength: SpaceToken.inline)
             Text(value)
-                .font(.system(size: 11.5))
+                .font(TypeToken.font(TypeToken.captionLoose))
                 .foregroundStyle(ok ? ColorToken.secondary : ColorToken.stop)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(title)
+        .accessibilityValue(ok ? "ОК, \(value)" : "Ошибка, \(value)")
     }
 }
 
